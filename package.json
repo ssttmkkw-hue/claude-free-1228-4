@@ -1,0 +1,31 @@
+{
+  "name": "tofu-8",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "豆腐机 TOFU-8：自制 8 位幻想主机",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check": "node scripts/browser-check.mjs",
+    "docs": "node scripts/gen-docs.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5"
+  }
+}

@@ -1,0 +1,81 @@
+/** 卡带：源代码、图案、地图和音乐的集合，以及它的文件格式。 */
+import type { Rom, Chunk } from './machine';
+
+export interface Cart {
+  name: string;
+  author: string;
+  /** asm：TOFU-8 汇编；dou：豆语 */
+  lang: 'asm' | 'dou';
+  source: string;
+  tiles: Uint8Array; // 8192
+  map: Uint8Array; // 1024
+  music: Uint8Array; // 2304
+}
+
+export function defaultMusic() {
+  const m = new Uint8Array(2304);
+  m[0] = 8; // 每步 8 帧
+  m[1] = 1; // 曲目只有一段
+  // 四个默认乐器：拨弦、长音、贝斯、鼓
+  m.set([12, 3, 1, 0, 9, 0, 2, 0, 13, 5, 2, 0, 13, 1, 0, 0], 0x80);
+  return m;
+}
+
+export const newCart = (p: Partial<Cart> = {}): Cart => ({
+  name: '未命名卡带', author: '', lang: 'asm', source: '', tiles: new Uint8Array(8192), map: new Uint8Array(1024), music: defaultMusic(), ...p,
+});
+
+export const toRom = (c: Cart, chunks: Chunk[]): Rom => ({ chunks, tiles: c.tiles, map: c.map, music: c.music });
+
+const b64 = (u: Uint8Array) => {
+  let n = u.length;
+  while (n && !u[n - 1]) n--; // 末尾的 0 不必保存
+  let s = '';
+  for (let i = 0; i < n; i++) s += String.fromCharCode(u[i]);
+  return btoa(s);
+};
+const unb64 = (s: unknown, size: number) => {
+  const out = new Uint8Array(size);
+  if (typeof s === 'string') {
+    const b = atob(s);
+    for (let i = 0; i < b.length && i < size; i++) out[i] = b.charCodeAt(i);
+  }
+  return out;
+};
+
+export function encodeCart(c: Cart): string {
+  return JSON.stringify({ format: 'tofu8-cart', version: 1, name: c.name, author: c.author, lang: c.lang, source: c.source, tiles: b64(c.tiles), map: b64(c.map), music: b64(c.music) }, null, 1);
+}
+
+export function decodeCart(text: string): Cart {
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new Error('这不是有效的卡带文件（内容不是 JSON）');
+  }
+  if (!j || j.format !== 'tofu8-cart') throw new Error('这不是 TOFU-8 卡带文件');
+  if (typeof j.version !== 'number' || j.version > 1) throw new Error('这个卡带来自更新版本的豆腐机，当前版本读不了');
+  if (typeof j.source !== 'string') throw new Error('卡带里没有源代码，文件可能损坏了');
+  try {
+    return newCart({
+      name: String(j.name || '未命名卡带').slice(0, 40), author: String(j.author ?? '').slice(0, 40), lang: j.lang === 'dou' ? 'dou' : 'asm', source: j.source,
+      tiles: unb64(j.tiles, 8192), map: unb64(j.map, 1024), music: j.music ? unb64(j.music, 2304) : defaultMusic(),
+    });
+  } catch {
+    throw new Error('卡带中的图案数据损坏了');
+  }
+}
+
+/** 用字符画定义图案，供示例使用：{ 编号: ['..11..', …] }，宽高可为 8 或 16 */
+export function paintTiles(art: Record<number, string[]>): Uint8Array {
+  const t = new Uint8Array(8192);
+  for (const [k, rows] of Object.entries(art)) {
+    rows.forEach((row, y) => [...row].forEach((ch, x) => {
+      const c = ch === '.' ? 0 : parseInt(ch, 16);
+      const n = +k + (x >> 3) + (y >> 3) * 16;
+      t[n * 32 + (y & 7) * 4 + ((x & 7) >> 1)] |= x & 1 ? c : c << 4;
+    }));
+  }
+  return t;
+}
