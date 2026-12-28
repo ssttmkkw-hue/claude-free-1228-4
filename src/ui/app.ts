@@ -2,13 +2,13 @@
 import { compileCart, type BuildResult } from '../core/build';
 import { newCart, toRom, type Cart } from '../core/cart';
 import { Machine, type StopReason } from '../core/machine';
-import { H, MEM } from '../core/hw';
+import { H, MEM, SAVE_SIZE } from '../core/hw';
 import { renderLine } from '../core/video';
 import { hex } from '../core/cpu';
 import { History } from '../core/history';
 import { Speaker } from './audio';
 import { toast } from './dom';
-import { newId, saveSlot, setCurrent } from './store';
+import { getPref, loadSave, newId, saveSlot, setCurrent, storeSave } from './store';
 
 export type Ev = 'cart' | 'edit' | 'build' | 'run' | 'frame' | 'stop' | 'saved' | 'show';
 
@@ -22,8 +22,12 @@ class App {
   loaded: BuildResult = this.build;
   running = false;
   started = false;
-  speaker = new Speaker();
+  /** 导出的单文件网页：只玩不改，不能碰工作室的「上次打开」 */
+  standalone = false;
+  speaker = new Speaker(getPref('mute', '0') === '1');
   history = new History(30);
+  /** 已写进浏览器的存档区内容 */
+  private saved = '';
   pad = 0;
   key = 0;
   fps = 0;
@@ -45,13 +49,14 @@ class App {
   // —— 卡带 ——
   open(cart: Cart, slot: string | null) {
     this.flushSave();
+    this.flushRam();
     this.cart = { ...cart, tiles: cart.tiles.slice(), map: cart.map.slice(), music: cart.music.slice() };
     this.slot = slot;
-    setCurrent(slot);
+    if (!this.standalone) setCurrent(slot);
+    this.started = false; // 先关机，界面才不会继续显示上一张卡带的变量
     this.stop();
     this.emit('cart');
     this.compile();
-    this.started = false;
     this.machine.load({ chunks: [] });
     this.history.clear();
     this.emit('frame');
@@ -59,7 +64,12 @@ class App {
 
   /** 任何修改都要调用：安排自动保存；源代码变化时重新编译检查错误 */
   touch(source = false) {
-    if (!this.slot) this.slot = newId();
+    if (!this.slot) {
+      // 示例被修改后另存一份，游戏记录也跟着带过去
+      const ram = this.started ? this.machine.saveRam() : loadSave(this.saveKey);
+      this.slot = newId();
+      if (ram) storeSave(this.saveKey, ram);
+    }
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.flushSave(), 500);
     if (source) {
@@ -75,11 +85,34 @@ class App {
     if (this.slot && !saveSlot(this.slot, this.cart)) toast('自动保存失败：浏览器本地空间不足或被禁用，请导出卡带备份', true);
     this.emit('saved');
   }
-  compile() {
+  /** boot 为真表示马上要重新开机。没开机时，调试器也跟着显示最新的编译结果 */
+  compile(boot = false) {
     clearTimeout(this.buildTimer);
     this.build = compileCart(this.cart);
+    if (!this.started || (boot && this.build.ok)) this.loaded = this.build;
     this.emit('build');
     return this.build.ok;
+  }
+
+  // —— 游戏存档 ——
+  /** 没有收进卡带架的（示例、单文件网页）用名字区分 */
+  private get saveKey() {
+    return this.slot ?? `${this.standalone ? 'play' : 'name'}:${this.cart.author}/${this.cart.name}`;
+  }
+  /** 存档区有变化就写进浏览器 */
+  flushRam() {
+    if (!this.started) return;
+    const d = this.machine.saveRam();
+    if (d.join() === this.saved) return;
+    this.saved = d.join();
+    storeSave(this.saveKey, d);
+  }
+  clearRam() {
+    this.machine.mem.fill(0, MEM.SAVE, MEM.SAVE + SAVE_SIZE);
+    this.history.mark();
+    this.saved = '';
+    storeSave(this.saveKey, new Uint8Array(SAVE_SIZE));
+    this.emit('frame');
   }
 
   /** 实时修改卡带素材，并同步到正在运行的机器 */
@@ -98,13 +131,14 @@ class App {
 
   // —— 运行控制 ——
   boot(): boolean {
-    if (!this.compile()) {
+    if (!this.compile(true)) {
       const e = this.build.errors[0];
       toast(`第 ${e.line} 行有错误：${e.msg}`, true);
       return false;
     }
-    this.loaded = this.build;
-    this.machine.load(toRom(this.cart, this.build.chunks));
+    this.flushRam();
+    this.machine.load(toRom(this.cart, this.build.chunks, loadSave(this.saveKey)));
+    this.saved = this.machine.saveRam().join();
     this.inputFrame = -1;
     this.history.clear();
     this.started = true;
@@ -134,7 +168,10 @@ class App {
   }
   private setRunning(r: boolean) {
     this.running = r;
-    if (!r) this.speaker.silence();
+    if (!r) {
+      this.speaker.silence();
+      this.flushRam();
+    }
     this.emit('run');
     if (!r) this.emit('stop');
   }
@@ -245,6 +282,7 @@ class App {
       this.fps = Math.round((this.count * 1000) / (now - this.countAt));
       this.count = 0;
       this.countAt = now;
+      if (this.running) this.flushRam();
     }
     if (!this.running) {
       this.acc = 0;

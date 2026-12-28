@@ -37,6 +37,7 @@ export function createChip8(): HTMLElement {
   };
   const start = () => {
     if (app.running) app.stop();
+    if (vm.fault) vm.load(rom); // 出错后没法接着跑，从头再来
     void app.speaker.start();
     if (!on) { on = true; last = performance.now(); requestAnimationFrame(tick); }
     btn.textContent = '暂停';
@@ -58,7 +59,7 @@ export function createChip8(): HTMLElement {
       toast((e as Error).message, true);
     }
   };
-  const btn = h('button', { onclick: () => (on ? stop() : start()) }, '继续');
+  const btn = h('button', { onclick: () => (on ? stop() : start()) }, '开始');
   const mode = h('select', { 'aria-label': '兼容模式', onchange: () => load(rom) }, h('option', { value: 'classic' }, '1977 原版行为'), h('option', { value: 'modern' }, '后期改良行为'));
   const file = h('input', { type: 'file', accept: '.ch8,.c8,.rom,.bin', hidden: true, onchange: async () => {
     const f = file.files?.[0];
@@ -88,7 +89,7 @@ export function createChip8(): HTMLElement {
   cv.addEventListener('blur', () => { vm.keys = 0; pads.forEach((p) => p.classList.remove('on')); });
 
   const el = h('section', { class: 'pane c8' },
-    h('div', { class: 'row' }, CHIP8_DEMOS.map((d) => h('button', { onclick: () => { help.textContent = d.help; speed.value = String(d.speed); load(d.rom); } }, d.name)), h('button', { onclick: () => file.click() }, '打开 .ch8 文件'), file, btn),
+    h('div', { class: 'row' }, CHIP8_DEMOS.map((d) => h('button', { onclick: () => { help.textContent = d.help; speed.value = String(d.speed); load(d.rom); } }, d.name)), h('button', { onclick: () => file.click() }, '打开 .ch8 文件'), file, btn, h('button', { onclick: () => load(rom) }, '重新开始')),
     cv, status, help,
     h('div', { class: 'c8-foot' },
       h('div', { class: 'c8-pad' }, pads),

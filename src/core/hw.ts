@@ -9,9 +9,13 @@ export const MEM = {
   SPRITES: 0xc400,
   PALETTE: 0xc500,
   IO: 0xc600,
+  SAVE: 0xc680,
   MUSIC: 0xc700,
   RAM: 0xd000,
 } as const;
+
+/** 存档区的大小，起始于 SAVERAM */
+export const SAVE_SIZE = 64;
 
 export const W = 128;
 export const H = 128;
@@ -69,6 +73,8 @@ export const HW: HwSym[] = [
   s('音效', 'CH3', 0xc638, '声道 3：噪声'),
   s('音效', 'SONG', 0xc640, '写 1 从头循环播放音乐，写 0 停止'),
 
+  s('存档', 'SAVERAM', 0xc680, '存档区，共 64 字节：和普通内存一样读写，关机后保留；从没存过则全是 0'),
+
   s('声道偏移', 'NOTE', 0, '写入音符编号（60 = 中央 C，每加 1 高半音）自动换算频率；0 静音'),
   s('声道偏移', 'VOL', 1, '音量 0–15'),
   s('声道偏移', 'DECAY', 2, '衰减：每隔这么多帧音量减一；0 为不衰减'),
@@ -102,7 +108,8 @@ export const HW: HwSym[] = [
   s('精灵属性', 'SPR_BIG', 16, '16×16 大精灵，由 n、n+1、n+16、n+17 四个图案拼成'),
 ];
 
-export const HWV = Object.fromEntries(HW.map((h) => [h.name, h.value])) as Record<string, number>;
+/** 没有原型，用 in 查询时不会撞上 constructor 之类的名字 */
+export const HWV: Record<string, number> = Object.assign(Object.create(null), Object.fromEntries(HW.map((h) => [h.name, h.value])));
 export const HW_BY_NAME = new Map(HW.map((h) => [h.name, h]));
 
 /** 默认调色板「豆腐坊」 */

@@ -1,9 +1,17 @@
 /** 主机外壳：屏幕、手柄按钮、键盘与触摸输入 */
 import { app } from './app';
-import { h } from './dom';
+import { h, toast } from './dom';
 import { getPref, setPref } from './store';
 
 const KEYS: Record<string, number> = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8, KeyZ: 16, KeyX: 32, Enter: 64, ShiftLeft: 128, ShiftRight: 128 };
+
+/** 声音开关；选择会被记住 */
+export function muteButton() {
+  const b = h('button', { onclick: () => { app.speaker.setMuted(!app.speaker.muted); setPref('mute', app.speaker.muted ? '1' : '0'); sync(); } });
+  const sync = () => { b.textContent = app.speaker.muted ? '已静音' : '声音'; b.setAttribute('aria-pressed', String(app.speaker.muted)); };
+  sync();
+  return b;
+}
 
 export function createConsole(player = false): { el: HTMLElement; focus(): void; screen: HTMLCanvasElement } {
   const cv = h('canvas', { width: 128, height: 128, tabindex: '0', class: 'screen', 'aria-label': '游戏屏幕，点击后可用键盘操作' });
@@ -97,19 +105,32 @@ export function createConsole(player = false): { el: HTMLElement; focus(): void;
     crt.setAttribute('aria-pressed', String(on));
   };
 
+  const glass = h('div', { class: 'glass' }, cv, h('div', { class: 'crt' }), start);
+  const full = document.fullscreenEnabled && h('button', { title: '按 Esc 退出', onclick: () => {
+    glass.requestFullscreen().then(() => cv.focus(), () => toast('浏览器不允许全屏', true));
+  } }, '全屏');
+  const wipe = h('button', { hidden: true, title: '清空这张卡带存下的记录（如最高分）', onclick: () => {
+    if (!confirm(`清除「${app.cart.name}」的游戏存档？`)) return;
+    app.clearRam();
+    toast('存档已清除');
+  } }, '清除存档');
+
   const el = h('div', { class: 'shell' },
-    h('div', { class: 'bezel' }, h('div', { class: 'glass' }, cv, h('div', { class: 'crt' }), start), h('div', { class: 'bezel-foot' }, led, status, h('span', { class: 'load', title: 'CPU 忙碌程度' }, load))),
+    h('div', { class: 'bezel' }, glass, h('div', { class: 'bezel-foot' }, led, status, h('span', { class: 'load', title: 'CPU 忙碌程度' }, load))),
     h('div', { class: 'brand' }, h('b', null, '豆腐机'), ' TOFU-8'),
     h('div', { class: 'controls' },
       h('div', { class: 'dpad' }, btn(1, 'd-up', '', '上'), btn(4, 'd-left', '', '左'), h('span', { class: 'mid' }), btn(8, 'd-right', '', '右'), btn(2, 'd-down', '', '下')),
       h('div', { class: 'pills' }, h('label', null, btn(128, 'pill', '', '选择'), '选择'), h('label', null, btn(64, 'pill', '', '开始'), '开始')),
       h('div', { class: 'ab' }, btn(32, 'b', 'B', 'B 键'), btn(16, 'a', 'A', 'A 键'))));
   look();
-  const wrap = h('div', { class: 'device' }, el, h('div', { class: 'extras' }, !player && time, h('div', { class: 'row looks' }, crt, skin)));
+  const wrap = h('div', { class: 'device' }, el, h('div', { class: 'extras' }, !player && time, h('div', { class: 'row looks' }, player && muteButton(), full, crt, skin, wipe)));
 
   let slow = 0;
   const paint = () => {
-    if (!app.running || ++slow % 6 === 0) syncTime();
+    if (!app.running || ++slow % 6 === 0) {
+      syncTime();
+      wipe.hidden = !app.started || !app.machine.saveRam().some(Boolean);
+    }
     img.data.set(app.machine.screen);
     ctx.putImageData(img, 0, 0);
     const { machine: m } = app;

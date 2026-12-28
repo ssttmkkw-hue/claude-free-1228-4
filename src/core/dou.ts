@@ -25,7 +25,10 @@ class DouError extends Error {
   }
 }
 
-export const DOU_KEYWORDS: Record<string, string> = {
+/** 去掉原型，否则 'constructor' in 表 会误判为真 */
+const dict = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null), o);
+
+export const DOU_KEYWORDS = dict<string>({
   变量: '声明变量，例如：变量 x = 60, y。值的范围是 0–255，超出会绕回。函数里声明的变量只在函数内有效。',
   常量: '给数字起名字，编译时就算好。例如：常量 速度 = 2',
   数组: '一排变量，例如：数组 星X[48]，用 星X[3] 访问，编号从 0 开始，最多 256 个。',
@@ -47,10 +50,10 @@ export const DOU_KEYWORDS: Record<string, string> = {
   且: '两个条件都成立。',
   或: '任一条件成立。',
   非: '把条件反过来。',
-};
+});
 
 interface Builtin { args: string[]; doc: string; value?: boolean }
-export const DOU_BUILTINS: Record<string, Builtin> = {
+export const DOU_BUILTINS = dict<Builtin>({
   清屏: { args: ['颜色'], doc: '用一种颜色填满位图画面' },
   画点: { args: ['x', 'y', '颜色'], doc: '点亮一个像素' },
   取点: { args: ['x', 'y'], doc: '读取一个像素的颜色', value: true },
@@ -73,16 +76,17 @@ export const DOU_BUILTINS: Record<string, Builtin> = {
   随机: { args: ['上限'], doc: '得到 0 到 上限−1 之间的随机数', value: true },
   音符: { args: ['声道', '音高', '音量', '衰减'], doc: '发声。声道 0、1 方波，2 三角波，3 噪声；音高 60 是中央 C' },
   音乐: { args: ['开关'], doc: '1 从头播放「音乐」页里的曲子，0 停止' },
-};
-export const DOU_CONSTS: Record<string, number> = { 上: 1, 下: 2, 左: 4, 右: 8, A键: 16, B键: 32, 开始键: 64, 选择键: 128, 真: 1, 假: 0 };
+  存档: { args: ['编号', '值'], doc: '把一个数存进存档区，关掉网页也不会丢。编号 0–63，超出会绕回' },
+  读档: { args: ['编号'], doc: '读出存档区里的数；从没存过则为 0', value: true },
+});
+export const DOU_CONSTS = dict<number>({ 上: 1, 下: 2, 左: 4, 右: 8, A键: 16, B键: 32, 开始键: 64, 选择键: 128, 真: 1, 假: 0 });
 
 const FULL: Record<string, string> = { '，': ',', '；': ';', '（': '(', '）': ')', '｛': '{', '｝': '}', '【': '[', '】': ']', '＋': '+', '－': '-', '＝': '=', '＜': '<', '＞': '>', '！': '!', '　': ' ', '“': '"', '”': '"' };
 const OPS2 = ['==', '!=', '<=', '>=', '&&', '||', '<<', '>>', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^='];
 
-function lex(src: string): Tok[] {
+function lex(src: string, bad: (e: unknown) => void): Tok[] {
   const out: Tok[] = [];
-  src.split(/\r?\n/).forEach((text, n) => {
-    const line = n + 1;
+  const scan = (text: string, line: number) => {
     let i = 0;
     while (i < text.length) {
       const col = i;
@@ -119,7 +123,10 @@ function lex(src: string): Tok[] {
       if ('+-*/%&|^~!<>=(){}[],;'.includes(c)) { i++; add(c === ';' ? 'nl' : 'op', c); continue; }
       throw new DouError(`无法识别的字符「${text[i]}」`, { line, col, len: 1 });
     }
-    out.push({ t: 'nl', s: '换行', v: 0, line, col: text.length, len: 1 });
+  };
+  src.split(/\r?\n/).forEach((text, n) => {
+    try { scan(text, n + 1); } catch (e) { bad(e); } // 一行有错不影响检查其他行
+    out.push({ t: 'nl', s: '换行', v: 0, line: n + 1, col: text.length, len: 1 });
   });
   const last = out.at(-1)!;
   out.push({ ...last, t: 'end', s: '文件结尾' });
@@ -185,13 +192,8 @@ export function compileDou(source: string): DouResult {
   };
   const result = (): DouResult => ({ asm: lines.join('\n') + '\n', errors: errors.sort((a, b) => a.line - b.line), map, names });
 
-  let toks: Tok[];
-  try {
-    toks = lex(source);
-  } catch (e) {
-    note(e);
-    return result();
-  }
+  const toks = lex(source, note);
+  if (errors.length) return result();
 
   // ═════════ 语法分析 ═════════
   let i = 0;
@@ -266,7 +268,8 @@ export function compileDou(source: string): DouResult {
       need(']', '缺少右方括号');
       return { k: 'idx', n: p.s, i: e, p };
     }
-    if (consts.has(p.s)) return { k: 'num', v: consts.get(p.s)!, p };
+    // 函数的参数和局部变量优先于外面的同名常量
+    if (consts.has(p.s) && !func?.locals.has(p.s)) return { k: 'num', v: consts.get(p.s)!, p };
     if (p.s in HWV) return { k: 'num', v: HWV[p.s], p };
     return { k: 'name', n: p.s, p };
   };
@@ -284,8 +287,17 @@ export function compileDou(source: string): DouResult {
     for (;;) {
       skipNl();
       if (eat('}')) return out;
-      if (cur().t === 'end') fail('这个 { 没有找到配对的 }', open);
-      out.push(stmt());
+      if (cur().t === 'end') {
+        if (errors.length) return out; // 多半是前面的错误引起的，不再重复抱怨
+        fail('这个 { 没有找到配对的 }', open);
+      }
+      try {
+        out.push(stmt());
+      } catch (e) {
+        // 就地记下错误，从下一行接着读，免得整个函数后面都跟着报错
+        note(e);
+        recover(true);
+      }
     }
   };
   const stmt = (): Stmt => {
@@ -370,12 +382,15 @@ export function compileDou(source: string): DouResult {
   let func: Func | null = null;
   const main: Stmt[] = [];
   /** 出错后跳到下一行，继续找其他错误 */
-  const recover = () => {
+  const recover = (inBlock = false) => {
     let depth = 0;
     const from = cur().line;
     while (cur().t !== 'end') {
       if (is('{')) depth++;
-      if (is('}') && depth > 0) depth--;
+      if (is('}')) {
+        if (depth > 0) depth--;
+        else if (inBlock) return;
+      }
       if (cur().t === 'nl' && depth === 0 && cur().line >= from) return;
       i++;
     }
@@ -450,7 +465,8 @@ export function compileDou(source: string): DouResult {
   let last = '';
   const emit = (s: string) => {
     // 刚存进去又立刻读出来：省掉读取
-    if (s.startsWith('LD  R0, ') && last === `ST  ${s.slice(8)}, R0`) return;
+    // 只对变量这么做：硬件寄存器写进去和读出来未必一样
+    if (/^LD  R0, \[[vl]_/.test(s) && last === `ST  ${s.slice(8)}, R0`) return;
     lines.push('    ' + s);
     map.push(srcLine);
     last = s;
@@ -569,7 +585,7 @@ export function compileDou(source: string): DouResult {
     emit('MOV R1, R0');
     emit('POP R0');
   };
-  const hasCall = (e: Expr): boolean => e.k === 'call' ? e.n in DOU_BUILTINS === false || e.a.some(hasCall) : e.k === 'bin' ? hasCall(e.a) || hasCall(e.b) : e.k === 'un' ? hasCall(e.a) : e.k === 'idx' ? hasCall(e.i) : false;
+  const hasCall = (e: Expr): boolean => e.k === 'call' ? !(e.n in DOU_BUILTINS) || e.a.some(hasCall) : e.k === 'bin' ? hasCall(e.a) || hasCall(e.b) : e.k === 'un' ? hasCall(e.a) : e.k === 'idx' ? hasCall(e.i) : false;
 
   /** 把条件变成 0 或 1 */
   const bool = (e: Expr) => {
@@ -621,6 +637,12 @@ export function compileDou(source: string): DouResult {
   const compare = (e: Expr & { k: 'bin' }): [string, string] | null => {
     const t: Record<string, [string, string]> = { '==': ['JZ ', 'JNZ'], '!=': ['JNZ', 'JZ '], '<': ['JC ', 'JNC'], '>=': ['JNC', 'JC '] };
     let { op, a, b } = e;
+    if ((op === '>' || op === '<=') && (hasCall(a) || hasCall(b))) {
+      // 函数可能改动变量，必须保持从左到右求值，只把比较反过来
+      operands(a, b);
+      emit('CMP R1, R0');
+      return op === '>' ? t['<'] : t['>='];
+    }
     if (op === '>' || op === '<=') { [a, b] = [b, a]; op = op === '>' ? '<' : '>='; }
     if (!t[op]) return null;
     if (b.k === 'num') { value(a); emit(`CMP R0, ${byte(b.v, b.p)}`); }
@@ -749,6 +771,19 @@ export function compileDou(source: string): DouResult {
         return emit('ST  [CH0+NOTE+R0], R1');
       }
       case '音乐': return poke([[a[0], 'SONG']]);
+      case '存档':
+        if (a[0].k === 'num') return poke([[a[1], `SAVERAM+${byte(a[0].v, a[0].p) & 63}`]]);
+        value(a[0]);
+        emit('PUSH R0');
+        value(a[1]);
+        emit('POP R1');
+        emit('AND R1, 63');
+        return emit('ST  [SAVERAM+R1], R0');
+      case '读档':
+        if (a[0].k === 'num') return emit(`LD  R0, [SAVERAM+${byte(a[0].v, a[0].p) & 63}]`);
+        value(a[0]);
+        emit('AND R0, 63');
+        return emit('LD  R0, [SAVERAM+R0]');
     }
   };
 
@@ -780,7 +815,7 @@ export function compileDou(source: string): DouResult {
         const l = location(to);
         if (!l.dyn) { value(e); return emit(`ST  [${l.base}], R0`); }
         const idx = simple(l.dyn, 'R1');
-        if (idx) { value(e); emit(idx); }
+        if (idx && !hasCall(e)) { value(e); emit(idx); }
         else { value(l.dyn); emit('PUSH R0'); value(e); emit('POP R1'); }
         return emit(`ST  [${l.base}+R1], R0`);
       }
@@ -827,7 +862,7 @@ export function compileDou(source: string): DouResult {
         const me: Expr = { k: 'name', n: s.v, p: s.p };
         value(s.from);
         emit(`ST  [${v}], R0`);
-        if (!(s.from.k === 'num' && s.to.k === 'num' && s.from.v <= s.to.v)) jumpUnless({ k: 'bin', op: '<=', a: me, b: s.to, p: s.p }, end);
+        if (!(s.from.k === 'num' && s.to.k === 'num' && s.from.v >= 0 && s.from.v <= s.to.v)) jumpUnless({ k: 'bin', op: '<=', a: me, b: s.to, p: s.p }, end);
         mark(top);
         loop(s.a, next, end);
         srcLine = s.p.line;

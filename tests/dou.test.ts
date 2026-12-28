@@ -79,7 +79,26 @@ a[1 + 1] += 表[2]
   });
 });
 
+describe('豆语：容易翻错的地方', () => {
+  it('参数和局部变量优先于同名常量', () => {
+    expect(exec('常量 速度 = 2\n函数 f(速度) { 速度 += 1\n 返回 速度 }\n变量 r = f(9), q = 速度').v('r')).toBe(10);
+    expect(exec('常量 速度 = 2\n函数 f(速度) { 返回 速度 }\n变量 r = f(9), q = 速度').v('q')).toBe(2);
+  });
+  it('刚写过的只读寄存器，读到的是真实值', () => expect(exec('内存[PAD] = 5\n变量 r = 内存[PAD]').v('r')).toBe(0));
+  it('函数改动变量时，仍按从左到右求值', () => {
+    const f = '变量 x = 5, r\n数组 a[20]\n函数 f() { x = 9\n 返回 7 }\n';
+    expect(exec(f + 'r = x > f()').v('r')).toBe(0);
+    expect(exec(f + 'r = x <= f()').v('r')).toBe(1);
+    expect(exec(f + 'a[x] = f()').at('a', 5)).toBe(7);
+  });
+  it('起始值为负的计数循环', () => expect(exec('变量 n\n从 i = 0 - 1 到 5 { n += 1 }').v('n')).toBe(0));
+});
+
 describe('豆语：内置函数', () => {
+  it('存档与读档', () => {
+    const { m, v } = exec('变量 i = 3\n存档(0, 77)\n存档(i, 88)\n存档(i + 64, 读档(i) + 1)\n变量 a = 读档(0), b = 读档(i)');
+    expect([v('a'), v('b'), m.mem[0xc680], m.mem[0xc683]]).toEqual([77, 89, 77, 89]);
+  });
   it('画图', () => {
     const { m, v } = exec('清屏(3)\n方块(10, 10, 5, 5, 7)\n画点(2, 3, 9)\n画线(0, 100, 9, 100, 4)\n变量 c = 取点(12, 12)\n画点(取点(2, 3), 取点(0, 0), 6)');
     expect([getPixel(m.mem, 0, 0), getPixel(m.mem, 2, 3), getPixel(m.mem, 5, 100), v('c'), getPixel(m.mem, 9, 3)]).toEqual([3, 9, 4, 7, 6]);
@@ -131,6 +150,14 @@ describe('豆语：错误信息', () => {
     ['变量 x = (1 + 2', /右括号/],
   ];
   for (const [s, re] of t) it(s.replace(/\n/g, ' ⏎ '), () => expect(err(s)).toMatch(re));
+  it('一处写错不会让后面跟着报错', () => {
+    const lines = (s: string) => compileDou(s).errors.map((e) => e.line);
+    expect(lines('变量 x\n函数 f() {\n  x = )\n  返回 1\n}\n循环 {\n  x = ]\n  等待\n}')).toEqual([3, 7]);
+    expect(lines('变量 x\n循环 {\n  如果 x 9 { x = 1 }\n  如果 x { x = ) }\n  等待\n}')).toEqual([3, 4]);
+    expect(lines('变量 x\nx = @\nx = 1\nx = "a')).toEqual([2, 4]);
+    expect(lines('循环 {\n  x = )')).toEqual([2]);
+  });
+  it('与 JS 对象自带属性同名也没关系', () => expect(exec('变量 constructor = 3, toString = 4').v('toString')).toBe(4));
   it('一次报出多处，行号正确', () => {
     expect(compileDou('变量 x\nx = p\n变量 y = 1\ny = q').errors.map((e) => e.line)).toEqual([2, 4]);
     expect(compileDou('变量 x = )\n变量 y = ]').errors.map((e) => e.line)).toEqual([1, 2]);

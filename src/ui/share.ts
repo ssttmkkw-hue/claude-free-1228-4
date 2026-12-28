@@ -1,11 +1,12 @@
 /** 分享：PNG 卡带、单文件网页、截图 */
-import { decodeCart, encodeCart, type Cart } from '../core/cart';
+import { decodeFile, encodeCart, encodeShelf, type Cart } from '../core/cart';
 import { hide, pixelsNeeded, reveal } from '../core/stego';
 import { app } from './app';
 import { download, esc, h, toast } from './dom';
 
-const fileName = (c: Cart) => c.name.replace(/[\\/:*?"<>|]/g, '_');
+const fileName = (c: Cart) => c.name.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名卡带';
 
+export const exportShelf = (list: Cart[]) => download(`豆腐机备份-${new Date().toLocaleDateString('sv')}.tofu`, encodeShelf(list));
 export const exportCart = (c: Cart) => download(`${fileName(c)}.tofu`, encodeCart(c));
 
 async function pipe(data: Uint8Array, t: CompressionStream | DecompressionStream) {
@@ -51,15 +52,16 @@ export async function exportPng(cart: Cart) {
   save(cv, `${fileName(cart)}.png`);
 }
 
-export async function readCartFile(f: File): Promise<Cart> {
-  if (f.size > 8e6) throw new Error('文件太大，不像是卡带');
-  if (!/\.png$/i.test(f.name) && f.type !== 'image/png') return decodeCart(await f.text());
+/** 读取卡带文件、图片卡带或整架备份 */
+export async function readCarts(f: File): Promise<Cart[]> {
+  if (f.size > 3e7) throw new Error('文件太大，不像是卡带');
+  if (!/\.png$/i.test(f.name) && f.type !== 'image/png') return decodeFile(await f.text());
   const bmp = await createImageBitmap(f, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }).catch(() => { throw new Error('图片无法读取'); });
   const cv = h('canvas', { width: bmp.width, height: bmp.height });
   const c = cv.getContext('2d', { willReadFrequently: true })!;
   c.drawImage(bmp, 0, 0);
   const data = reveal(c.getImageData(0, 0, bmp.width, bmp.height).data);
-  return decodeCart(new TextDecoder().decode(await pipe(data, new DecompressionStream('deflate-raw'))));
+  return decodeFile(new TextDecoder().decode(await pipe(data, new DecompressionStream('deflate-raw'))));
 }
 
 /** 导出单个网页：复用当前页面自己的脚本和样式，只是换成「播放器」模式 */

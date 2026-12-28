@@ -1,6 +1,6 @@
 /** 整机：把 CPU、显示、音效、输入接在同一块 64KB 内存上，并负责时序。 */
 import { Cpu, type Bus, type CpuState } from './cpu';
-import { CYCLES_PER_LINE, DEFAULT_PALETTE, H, LINES, MEM, W } from './hw';
+import { CYCLES_PER_LINE, DEFAULT_PALETTE, H, LINES, MEM, SAVE_SIZE, W } from './hw';
 import { OPS } from './isa';
 import { gpuCommand, putChar, renderLine } from './video';
 import { apuFrame, apuSnapshot, apuWrite, newApu, type ApuState } from './apu';
@@ -15,6 +15,8 @@ export interface Rom {
   tiles?: Uint8Array;
   map?: Uint8Array;
   music?: Uint8Array;
+  /** 上次关机时的存档区 */
+  save?: Uint8Array;
 }
 
 export interface Snapshot {
@@ -82,6 +84,7 @@ export class Machine implements Bus {
     if (rom.tiles) mem.set(rom.tiles.subarray(0, 8192), MEM.TILES);
     if (rom.map) mem.set(rom.map.subarray(0, 1024), MEM.MAP);
     if (rom.music) mem.set(rom.music.subarray(0, 2304), MEM.MUSIC);
+    if (rom.save) mem.set(rom.save.subarray(0, SAVE_SIZE), MEM.SAVE);
     for (const c of rom.chunks) mem.set(c.data, c.addr);
     this.cpu.reset();
     this.apu = newApu();
@@ -209,6 +212,11 @@ export class Machine implements Bus {
       if (this.watchHit >= 0) return 'watch';
       if (done) return 'frame';
     }
+  }
+
+  /** 存档区的当前内容 */
+  saveRam() {
+    return this.mem.slice(MEM.SAVE, MEM.SAVE + SAVE_SIZE);
   }
 
   sound() {

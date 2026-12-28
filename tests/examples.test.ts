@@ -94,4 +94,5 @@ it('贪吃蛇：吃到豆子会加分，撞墙后显示结束', () => {
   expect(v('分数')).toBeGreaterThanOrEqual(3);
   for (let f = 0; f < 400; f++) { m.setInput(0, 0); m.runFrame(); }
   expect(getPixel(m.mem, 24, 50)).toBe(1); // 结束框的边
+  expect(m.saveRam()[0], '最高分写进存档').toBe(v('分数'));
 });

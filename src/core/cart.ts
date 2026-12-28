@@ -25,7 +25,7 @@ export const newCart = (p: Partial<Cart> = {}): Cart => ({
   name: '未命名卡带', author: '', lang: 'asm', source: '', tiles: new Uint8Array(8192), map: new Uint8Array(1024), music: defaultMusic(), ...p,
 });
 
-export const toRom = (c: Cart, chunks: Chunk[]): Rom => ({ chunks, tiles: c.tiles, map: c.map, music: c.music });
+export const toRom = (c: Cart, chunks: Chunk[], save?: Uint8Array): Rom => ({ chunks, tiles: c.tiles, map: c.map, music: c.music, save });
 
 const b64 = (u: Uint8Array) => {
   let n = u.length;
@@ -43,17 +43,37 @@ const unb64 = (s: unknown, size: number) => {
   return out;
 };
 
-export function encodeCart(c: Cart): string {
-  return JSON.stringify({ format: 'tofu8-cart', version: 1, name: c.name, author: c.author, lang: c.lang, source: c.source, tiles: b64(c.tiles), map: b64(c.map), music: b64(c.music) }, null, 1);
+const plain = (c: Cart) => ({ format: 'tofu8-cart', version: 1, name: c.name, author: c.author, lang: c.lang, source: c.source, tiles: b64(c.tiles), map: b64(c.map), music: b64(c.music) });
+export const encodeCart = (c: Cart): string => JSON.stringify(plain(c), null, 1);
+
+/** 把整个卡带架打包成一个备份文件 */
+export const encodeShelf = (list: Cart[]): string => JSON.stringify({ format: 'tofu8-shelf', version: 1, carts: list.map(plain) }, null, 1);
+
+/** 读取单张卡带或整架备份 */
+export function decodeFile(text: string): Cart[] {
+  const j = parse(text);
+  if (j.format !== 'tofu8-shelf') return [toCart(j)];
+  if (typeof j.version !== 'number' || j.version > 1) throw new Error('这个备份来自更新版本的豆腐机，当前版本读不了');
+  if (!Array.isArray(j.carts) || !j.carts.length) throw new Error('备份文件里没有卡带');
+  return j.carts.map((c, i) => {
+    try {
+      return toCart(c);
+    } catch (e) {
+      throw new Error(`备份中的第 ${i + 1} 张卡带有问题：${(e as Error).message}`);
+    }
+  });
 }
 
-export function decodeCart(text: string): Cart {
-  let j: Record<string, unknown>;
+function parse(text: string): Record<string, unknown> {
   try {
-    j = JSON.parse(text);
+    return JSON.parse(text) ?? {};
   } catch {
     throw new Error('这不是有效的卡带文件（内容不是 JSON）');
   }
+}
+export const decodeCart = (text: string): Cart => toCart(parse(text));
+
+function toCart(j: Record<string, unknown>): Cart {
   if (!j || j.format !== 'tofu8-cart') throw new Error('这不是 TOFU-8 卡带文件');
   if (typeof j.version !== 'number' || j.version > 1) throw new Error('这个卡带来自更新版本的豆腐机，当前版本读不了');
   if (typeof j.source !== 'string') throw new Error('卡带里没有源代码，文件可能损坏了');

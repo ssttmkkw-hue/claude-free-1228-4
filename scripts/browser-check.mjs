@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const url = new URL('../dist/index.html', import.meta.url).href;
 const shots = fileURLToPath(new URL('../.shots/', import.meta.url));
 mkdirSync(shots, { recursive: true });
-const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const launch = process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }; // 自动寻找各系统上的 Chrome
+const browser = await chromium.launch({ ...launch, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 const page = await ctx.newPage();
 const problems = [];
@@ -23,7 +24,7 @@ const check = async (name, f) => {
     console.log('  ✓ ' + name);
   } catch (e) {
     failed++;
-    console.log('  ✗ ' + name + '：' + e.message.split('\n')[0]);
+    console.log('  ✗ ' + name + '：' + e.message.split('\n').slice(0, 12).join('\n    '));
   }
 };
 const shot = (n) => page.screenshot({ path: shots + n + '.png' });
@@ -203,6 +204,71 @@ await check('豆语自动缩进', async () => {
 });
 await tab('卡带架');
 await page.locator('.library .shelf').first().getByText('星空', { exact: true }).click();
+await check('最高分存档：重开与刷新后仍在，可清除', async () => {
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('贪吃蛇', { exact: true }).click();
+  await page.waitForTimeout(200);
+  await state(() => { window.tofu.machine.mem[0xc680] = 42; });
+  await page.waitForTimeout(1300);
+  await state(() => window.tofu.run());
+  if ((await state(() => window.tofu.machine.mem[0xc680])) !== 42) throw new Error('重开后丢失');
+  await page.reload();
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('贪吃蛇', { exact: true }).click();
+  await page.waitForTimeout(300);
+  if ((await state(() => window.tofu.machine.mem[0xc680])) !== 42) throw new Error('刷新后丢失');
+  await shot('18-save');
+  await page.getByRole('button', { name: '清除存档' }).click();
+  await state(() => window.tofu.run());
+  return (await state(() => window.tofu.machine.mem[0xc680])) === 0;
+});
+await check('调试器跟着最新程序显示符号', async () => {
+  await tab('卡带架');
+  await page.getByRole('button', { name: '新建汇编卡带' }).click();
+  await code('.var 旧名\nLD R0, [旧名]\nHLT\n');
+  await page.waitForTimeout(400);
+  await state(() => window.tofu.run());
+  await page.waitForTimeout(100);
+  await code('.var 新名\nLD R0, [新名]\nHLT\n');
+  await page.waitForTimeout(400);
+  await state(() => { window.tofu.run(); window.tofu.stop(); window.tofu.seek(0); });
+  const t = await page.locator('.dis').textContent();
+  return t.includes('新名') && !t.includes('旧名');
+});
+await check('备份全部与恢复', async () => {
+  await tab('卡带架');
+  const n = () => page.locator('.cart-card.mine').count();
+  const before = await n();
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '备份全部' }).click()]);
+  await d.saveAs(shots + 'backup.tofu');
+  const input = page.locator('input[type=file]').first();
+  await input.setInputFiles(shots + 'backup.tofu');
+  await page.waitForTimeout(300);
+  if ((await n()) !== before) throw new Error('重复恢复多出了副本');
+  await page.locator('.cart-card.mine').first().getByRole('button', { name: '删除' }).click();
+  if ((await n()) !== before - 1) throw new Error('没有删掉');
+  await input.setInputFiles(shots + 'backup.tofu');
+  await page.waitForTimeout(300);
+  return before > 1 && (await n()) === before;
+});
+await check('静音会被记住', async () => {
+  await page.getByRole('button', { name: '声音', exact: true }).click();
+  await page.reload();
+  const ok = await state(() => window.tofu.speaker.muted);
+  await page.getByRole('button', { name: '已静音' }).click();
+  return ok;
+});
+await check('全屏', async () => {
+  await page.getByRole('button', { name: '全屏' }).click();
+  await page.waitForTimeout(400);
+  const r = await state(() => { const b = document.querySelector('.screen').getBoundingClientRect(); return [!!document.fullscreenElement, Math.round(b.width) === Math.round(b.height), Math.round(b.height) === innerHeight].join(); });
+  await shot('19-full');
+  await state(() => document.exitFullscreen());
+  await page.waitForTimeout(300);
+  if (r !== 'true,true,true') throw new Error(r);
+});
+await tab('卡带架');
+await page.locator('.library .shelf').first().getByText('星空', { exact: true }).click();
 await check('热力图', async () => {
   await tab('热力图');
   await page.waitForTimeout(1500);
@@ -237,6 +303,7 @@ await check('单文件网页可独立运行', async () => {
   await p.waitForTimeout(500);
   await p.screenshot({ path: shots + '13-player.png' });
   const ok = await p.evaluate(() => window.tofu.running && window.tofu.machine.frame > 10);
+  if ((await p.evaluate(() => localStorage.getItem('tofu8:current'))) === null) throw new Error('播放器清掉了工作室的当前卡带');
   await p.close();
   return ok;
 });

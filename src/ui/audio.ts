@@ -5,7 +5,8 @@ export class Speaker {
   private ctx: AudioContext | null = null;
   private send: ((r: number[]) => void) | null = null;
   private gain: GainNode | null = null;
-  muted = false;
+
+  constructor(public muted = false) {}
 
   /** 必须由用户操作触发 */
   async start() {

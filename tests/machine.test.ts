@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { build, run } from './helpers';
-import { decodeCart, encodeCart, newCart } from '../src/core/cart';
+import { decodeCart, decodeFile, encodeCart, encodeShelf, newCart } from '../src/core/cart';
 import { DEFAULT_PALETTE } from '../src/core/hw';
 import { getPixel } from '../src/core/video';
 import { Synth, noteFreq } from '../src/core/apu';
@@ -109,5 +109,28 @@ describe('调试与存档', () => {
     expect(decodeCart(encodeCart(c))).toEqual(c);
     expect(() => decodeCart('{}')).toThrow(/不是 TOFU-8/);
     expect(() => decodeCart('xx')).toThrow(/JSON/);
+    expect(() => decodeCart('null')).toThrow(/不是 TOFU-8/);
+  });
+  it('整架备份往返，坏卡带指出是第几张', () => {
+    const list = [newCart({ name: '甲', source: 'HLT' }), newCart({ name: '乙', lang: 'dou', source: '停机' })];
+    expect(decodeFile(encodeShelf(list))).toEqual(list);
+    expect(decodeFile(encodeCart(list[0]))).toEqual([list[0]]);
+    expect(() => decodeFile('{"format":"tofu8-shelf","version":1,"carts":[]}')).toThrow(/没有卡带/);
+    expect(() => decodeFile(encodeShelf(list).replace('"source": "停机"', '"x": 1'))).toThrow(/第 2 张/);
+  });
+  it('存档区：开机装入，重启保留，快照能倒回', () => {
+    const { m, r } = build('LD R0,[SAVERAM]\nINC R0\nST [SAVERAM],R0\nHLT');
+    const s = m.save();
+    m.runFrame();
+    expect(m.saveRam()[0]).toBe(1);
+    const ram = m.saveRam();
+    m.restore(s);
+    expect(m.saveRam()[0]).toBe(0);
+    m.load({ chunks: r.chunks, save: ram });
+    m.runFrame();
+    expect(m.saveRam()[0]).toBe(2);
+    expect(m.saveRam().length).toBe(64);
+    m.load({ chunks: r.chunks });
+    expect(m.saveRam()[0]).toBe(0);
   });
 });

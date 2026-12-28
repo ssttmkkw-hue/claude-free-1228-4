@@ -1,19 +1,19 @@
 import './style.css';
 import { EXAMPLES } from '../content/examples';
-import { decodeCart, type Cart } from '../core/cart';
+import { decodeCart, encodeCart, type Cart } from '../core/cart';
 import { app } from './app';
 import { createChip8 } from './chip8';
-import { createConsole } from './console';
+import { createConsole, muteButton } from './console';
 import { createDebugger } from './debugger';
 import { h, toast } from './dom';
 import { CodeEditor } from './editor';
 import { createHeat } from './heat';
 import { createLibrary, createManual, createTutorial } from './panes';
-import { exportCart, exportHtml, exportPng, exportShot, readCartFile } from './share';
+import { exportCart, exportHtml, exportPng, exportShot, readCarts } from './share';
 import { createMap } from './map';
 import { createMusic } from './music';
 import { createSprites } from './sprites';
-import { currentSlot, getPref, loadSlot, setPref } from './store';
+import { currentSlot, getPref, listSlots, loadSlot, newId, saveSlot, setPref } from './store';
 
 const root = document.getElementById('app')!;
 const packed = (window as unknown as { TOFU_CART?: string }).TOFU_CART;
@@ -22,12 +22,15 @@ else startStudio();
 
 /** 单文件网页里的播放器：只有主机，没有开发工具 */
 function startPlayer(text: string) {
+  app.standalone = true;
   const con = createConsole(true);
   const cart = decodeCart(text);
-  root.append(h('h1', { class: 'player-title' }, cart.name), con.el, h('p', { class: 'hint keys' }, '点一下屏幕后：方向键移动，Z / X 是 A / B，回车开始'));
+  document.title = cart.name;
+  root.append(h('h1', { class: 'player-title' }, cart.name), con.el, h('p', { class: 'hint keys' }, '点一下屏幕后：方向键移动，Z / X 是 A / B，回车开始，Shift 选择'));
   app.open(cart, null);
   requestAnimationFrame(app.loop);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) app.speaker.silence(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { app.flushRam(); app.speaker.silence(); } });
+  addEventListener('pagehide', () => app.flushRam());
   Object.assign(window, { tofu: app });
 }
 
@@ -35,19 +38,34 @@ function startStudio() {
 const con = createConsole();
 
 // —— 打开与导入 ——
-const file = h('input', { type: 'file', accept: '.tofu,.json,.png', hidden: true, onchange: () => { void importFiles(file.files); file.value = ''; } });
-async function importFiles(list: FileList | null) {
-  const f = list?.[0];
-  if (!f) return;
+const file = h('input', { type: 'file', accept: '.tofu,.json,.png', multiple: true, hidden: true, onchange: () => { void importFiles([...file.files ?? []]); file.value = ''; } });
+async function importFiles(list: File[]) {
+  if (!list.length) return;
   try {
-    const cart = await readCartFile(f);
-    app.open(cart, null);
-    app.touch(); // 导入后立即收进卡带架
-    toast(`已导入「${cart.name}」`);
-    show('code');
+    const carts = (await Promise.all(list.map(readCarts))).flat();
+    if (carts.length === 1) {
+      app.open(carts[0], null);
+      app.touch(); // 导入后立即收进卡带架
+      toast(`已导入「${carts[0].name}」`);
+      return show('code');
+    }
+    // 一次导入多张：直接上架，跳过一模一样的，重复恢复备份也不会堆出副本
+    app.flushSave();
+    const have = new Set(listSlots().map((s) => loadSlot(s.id)).filter((c) => c !== null).map(encodeCart));
+    let added = 0, same = 0;
+    for (const c of carts) {
+      const text = encodeCart(c);
+      if (have.has(text)) { same++; continue; }
+      if (!saveSlot(newId(), c, false)) throw new Error(`浏览器空间不足，只导入了 ${added} 张`);
+      have.add(text);
+      added++;
+    }
+    toast(`已导入 ${added} 张卡带${same ? `，跳过 ${same} 张已有的` : ''}`);
+    show('shelf');
   } catch (e) {
     toast(`导入失败：${(e as Error).message}`, true);
   }
+  app.emit('saved');
 }
 const openCart = (c: Cart, slot: string | null, run: boolean) => {
   app.open(c, slot);
@@ -59,7 +77,6 @@ const openCart = (c: Cart, slot: string | null, run: boolean) => {
 const name = h('input', { class: 'cart-name', 'aria-label': '卡带名字', maxlength: '40', oninput: () => { app.cart.name = name.value; app.touch(); } });
 const runBtn = h('button', { class: 'primary', title: 'Ctrl+回车', onclick: () => { app.run(); if (app.running) con.focus(); } }, '▶ 运行');
 const pauseBtn = h('button', { title: 'F8', onclick: () => app.toggle() }, '暂停');
-const mute = h('button', { 'aria-pressed': 'false', onclick: () => { app.speaker.setMuted(!app.speaker.muted); mute.textContent = app.speaker.muted ? '已静音' : '声音'; mute.setAttribute('aria-pressed', String(app.speaker.muted)); } }, '声音');
 const exportMenu = h('details', { class: 'menu' }, h('summary', null, '导出'), h('div', null, ([
   ['卡带文件', '.tofu，可再次编辑', () => exportCart(app.cart)],
   ['图片卡带', 'PNG 封面里藏着整个程序', () => exportPng(app.cart).catch((e: Error) => toast('导出失败：' + e.message, true))],
@@ -75,7 +92,7 @@ const header = h('header', null,
     h('button', { title: 'F10：汇编执行一条指令，豆语执行一行', onclick: () => step() }, '单步'),
     h('button', { title: 'F11 或 Shift+F10：把整个 CALL 当作一步', onclick: () => app.stepOver() }, '越过'),
     h('button', { title: '运行到下一帧', onclick: () => app.stepFrame() }, '下一帧')),
-  h('div', { class: 'group end' }, mute, h('button', { onclick: () => file.click() }, '导入'), exportMenu, file));
+  h('div', { class: 'group end' }, muteButton(), h('button', { onclick: () => file.click() }, '导入'), exportMenu, file));
 
 // —— 工作区标签页 ——
 const editorBox = h('div', { class: 'editor-box' });
@@ -139,7 +156,7 @@ const work = h('div', { class: 'work' }, panes.learn.el, ...Object.entries(panes
 
 root.append(header, h('main', null,
   h('div', { class: 'left' }, h('nav', { class: 'tabs', role: 'tablist' }, tabBtns.map((b) => b.el)), work),
-  h('div', { class: 'middle' }, con.el, h('p', { class: 'hint keys' }, '点一下屏幕后：方向键移动，Z / X 是 A / B，回车开始')),
+  h('div', { class: 'middle' }, con.el, h('p', { class: 'hint keys' }, '点一下屏幕后：方向键移动，Z / X 是 A / B，回车开始，Shift 选择')),
   createDebugger(goto)));
 
 // —— 状态同步 ——
@@ -166,9 +183,9 @@ addEventListener('keydown', (e) => {
   e.stopPropagation();
 }, true);
 addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void importFiles(e.dataTransfer.files); } });
-addEventListener('pagehide', () => app.flushSave());
-document.addEventListener('visibilitychange', () => { if (document.hidden) { app.flushSave(); app.speaker.silence(); } });
+addEventListener('drop', (e) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void importFiles([...e.dataTransfer.files]); } });
+addEventListener('pagehide', () => { app.flushSave(); app.flushRam(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { app.flushSave(); app.flushRam(); app.speaker.silence(); } });
 addEventListener('pointerdown', () => { if (app.running) void app.speaker.start(); });
 
 const id = currentSlot();

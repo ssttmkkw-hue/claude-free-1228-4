@@ -42,7 +42,7 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
     refresh();
   };
   const jump = h('select', { 'aria-label': '跳到内存区', onchange: () => setBase(+jump.value) },
-    [['自由内存', MEM.RAM], ['程序', 0], ['数据段', MEM.DATA], ['显存', MEM.SCREEN], ['图案', MEM.TILES], ['地图', MEM.MAP], ['精灵表', MEM.SPRITES], ['调色板', MEM.PALETTE], ['硬件寄存器', MEM.IO], ['栈顶', 0xff90]].map(([n, v]) => h('option', { value: String(v) }, String(n))));
+    [['自由内存', MEM.RAM], ['程序', 0], ['数据段', MEM.DATA], ['显存', MEM.SCREEN], ['图案', MEM.TILES], ['地图', MEM.MAP], ['精灵表', MEM.SPRITES], ['调色板', MEM.PALETTE], ['硬件寄存器', MEM.IO], ['存档区', MEM.SAVE], ['栈顶', 0xff90]].map(([n, v]) => h('option', { value: String(v) }, String(n))));
 
   // 内存表格只建一次，刷新时改文字
   const cells: HTMLElement[] = [];
@@ -109,9 +109,12 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
   };
 
   let names = new Map<number, string>();
-  app.on('build', () => { names = new Map(); });
+  let namesOf: unknown = null;
   const nameOf = (a: number) => {
-    if (!names.size) {
+    // 跟着「机器里正在跑的那一版」走，而不是编辑器里的
+    if (namesOf !== app.loaded) {
+      namesOf = app.loaded;
+      names = new Map();
       for (const x of HW) if (x.value >= 0x8000) names.set(x.value, x.name);
       for (const s of app.loaded.symbols.values()) if (s.kind !== 'const') names.set(s.value, s.name);
     }
