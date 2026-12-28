@@ -1,5 +1,7 @@
 import { newCart, paintTiles, type Cart } from '../core/cart';
 
+import { demoCart, jumpCart, rasterCart } from './demos';
+
 export interface Example {
   id: string;
   title: string;
@@ -721,4 +723,6 @@ export const EXAMPLES: Example[] = [
   ex('stars', '星空', '48 颗星星的视差滚动', stars),
   ex('piano', '音效键盘', '把电脑键盘变成四音色小钢琴', piano),
   ex('snake', '贪吃蛇', '一百行出头的完整游戏', snake, { lang: 'dou' }),
+  { id: 'jump', title: '跳跳豆腐', blurb: '带关卡和配乐的平台跳跃游戏', cart: demoCart('跳跳豆腐', jumpCart) },
+  { id: 'raster', title: '光栅演示', blurb: '扫描线中断：铜条与扭动大字', cart: demoCart('光栅演示', rasterCart) },
 ];

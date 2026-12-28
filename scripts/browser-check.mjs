@@ -76,6 +76,29 @@ for (const t of await page.locator('.library .shelf').first().locator('b').allTe
     return state(() => window.tofu.build.ok && !window.tofu.machine.cpu.fault);
   });
 
+await check('地图修改实时进入机器', async () => {
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('跳跳豆腐', { exact: true }).click();
+  await tab('地图');
+  await page.waitForTimeout(300);
+  const b = await page.locator('.map-canvas').boundingBox();
+  await page.mouse.click(b.x + b.width * (5.5 / 32), b.y + b.height * (6.5 / 32));
+  await shot('15-map');
+  return state(() => window.tofu.machine.mem[0xc000 + 6 * 32 + 5] === 3 && window.tofu.cart.map[6 * 32 + 5] === 3);
+});
+await check('音乐试听与输入', async () => {
+  await tab('音乐');
+  await page.getByRole('button', { name: '▶ 播放全曲' }).click();
+  await page.waitForTimeout(900);
+  const lit = await page.locator('.trk-row.lit').count();
+  await shot('16-music');
+  await page.getByRole('button', { name: '■ 停止' }).click();
+  await page.locator('.trk-cell').nth(1).click();
+  await page.locator('.trk').focus();
+  await page.keyboard.press('z');
+  return lit === 1 && state(() => window.tofu.cart.music[0x102] === 60);
+});
+
 await tab('教程');
 const lessons = await page.locator('.steps button').count();
 for (let i = 0; i < lessons; i++)

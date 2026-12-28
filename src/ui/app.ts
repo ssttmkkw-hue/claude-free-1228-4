@@ -10,7 +10,7 @@ import { Speaker } from './audio';
 import { toast } from './dom';
 import { newId, saveSlot, setCurrent } from './store';
 
-export type Ev = 'cart' | 'edit' | 'build' | 'run' | 'frame' | 'stop' | 'saved';
+export type Ev = 'cart' | 'edit' | 'build' | 'run' | 'frame' | 'stop' | 'saved' | 'show';
 
 class App {
   cart: Cart = newCart();

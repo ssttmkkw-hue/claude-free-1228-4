@@ -9,6 +9,8 @@ import { CodeEditor } from './editor';
 import { createHeat } from './heat';
 import { createLibrary, createManual, createTutorial } from './panes';
 import { exportCart, exportHtml, exportPng, exportShot, readCartFile } from './share';
+import { createMap } from './map';
+import { createMusic } from './music';
 import { createSprites } from './sprites';
 import { currentSlot, getPref, loadSlot, setPref } from './store';
 
@@ -113,6 +115,8 @@ const goto = (n: number) => { show(tab === 'learn' ? 'learn' : 'code'); editor.g
 const panes: Record<string, { title: string; el: HTMLElement }> = {
   code: { title: '代码', el: codePane },
   sprite: { title: '精灵', el: createSprites() },
+  map: { title: '地图', el: createMap() },
+  music: { title: '音乐', el: createMusic() },
   learn: { title: '教程', el: createTutorial((c) => { app.open(c, null); app.run(); con.focus(); }) },
   shelf: { title: '卡带架', el: createLibrary(openCart, () => file.click()) },
   heat: { title: '热力图', el: createHeat((n) => { show('code'); editor.goto(n); }) },
@@ -127,6 +131,7 @@ function show(k: string) {
   for (const [n, p] of Object.entries(panes)) p.el.hidden = n !== k && !(k === 'learn' && n === 'code');
   work.classList.toggle('split', k === 'learn');
   tabBtns.forEach((b) => b.el.setAttribute('aria-selected', String(b.k === k)));
+  app.emit('show');
 }
 const work = h('div', { class: 'work' }, panes.learn.el, ...Object.entries(panes).filter(([k]) => k !== 'learn').map(([, p]) => p.el));
 
