@@ -65,7 +65,7 @@ export function apuWrite(mem: Uint8Array, st: ApuState, addr: number, v: number)
 /**
  * 音乐数据格式（起始于 MUSICDATA）：
  *   +0 每步帧数  +1 曲目长度  +2… 顺序表（段编号，最多 64 项；+0x80 曲子到此为止并循环，+0x40 到此停止）
- *   +0x80 起 4 个乐器，每个 4 字节：音量、衰减、占空比、滑音
+ *   +0x80 起 8 个乐器，每个 4 字节：音量、衰减、占空比、滑音
  *   +0x100 起 8 段乐谱，每段 32 步 × 4 声道 × 2 字节：音符（0 空，255 停）、乐器编号
  */
 export function apuFrame(mem: Uint8Array, st: ApuState) {

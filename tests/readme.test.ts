@@ -5,8 +5,8 @@ import { manual } from '../src/content/manual';
 import { compileCart } from '../src/core/build';
 
 it('README 里的豆语示例能编译', () => {
-  const all = [...readme.matchAll(/```\r?\n((?:大?变量)[\s\S]*?)```/g)];
-  expect(all.length).toBe(3);
+  const all = [...readme.matchAll(/```\r?\n((?:大?变量|数组)[\s\S]*?)```/g)];
+  expect(all.length).toBe(4);
   for (const [, source] of all) expect(compileCart({ lang: 'dou', source }).errors).toEqual([]);
 });
 

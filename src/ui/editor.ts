@@ -3,7 +3,7 @@ import { EditorState, Compartment, RangeSet, StateEffect, StateField, type Exten
 import { Decoration, EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
 import { HighlightStyle, StreamLanguage, indentService, indentUnit, bracketMatching, indentOnInput, syntaxHighlighting, type StreamParser } from '@codemirror/language';
 import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands';
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionSource } from '@codemirror/autocomplete';
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, pickedCompletion, type Completion, type CompletionSource } from '@codemirror/autocomplete';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
@@ -99,6 +99,12 @@ const theme = EditorView.theme({
   '.cm-pc': { backgroundColor: '#fbe08a !important' },
   '.cm-bp-gutter': { width: '16px', cursor: 'pointer' },
   '.cm-bp-gutter .cm-gutterElement': { padding: '0 3px' },
+  '.cm-panels': { backgroundColor: 'var(--paper-2)', color: 'var(--ink)', borderColor: 'var(--line-2)' },
+  '.cm-panel.cm-search': { padding: '8px 28px 8px 10px', fontSize: '13px' },
+  '.cm-panel.cm-search label': { fontSize: '12.5px', marginRight: '8px' },
+  '.cm-textfield': { fontSize: '13px', padding: '4px 8px', border: '1px solid var(--line-2)', borderRadius: '6px', backgroundColor: 'var(--paper)' },
+  '.cm-button': { fontSize: '12.5px', padding: '4px 10px', border: '1px solid var(--line-2)', borderRadius: '6px', backgroundImage: 'none', backgroundColor: 'var(--paper)' },
+  '.cm-panel.cm-search [name=close]': { fontSize: '18px', padding: '2px 8px', cursor: 'pointer' },
   '.cm-tooltip': { border: '1px solid var(--line-2)', backgroundColor: '#fffdf7', borderRadius: '6px', boxShadow: '0 6px 20px rgba(60,40,20,.16)' },
 });
 
@@ -229,6 +235,12 @@ function explainDou(w: string, before = ''): HTMLElement | null {
   const fn = at < 0 || /\n[}｝]/.test(before.slice(at)) ? '' : /^函数\s+([\p{L}\p{N}_]+)/u.exec(before.slice(at))?.[1];
   return explainName(w, (fn ? symbols.get(`${fn}·${w}`) : undefined) ?? symbols.get(w));
 }
+/** 补全函数名并带上左括号；后面已经有括号时不再添一个 */
+const callName = (view: EditorView, c: Completion, from: number, to: number) => {
+  const paren = /[(（]/.test(view.state.sliceDoc(to, to + 1));
+  const insert = c.label + (paren ? '' : '(');
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + c.label.length + 1 }, annotations: pickedCompletion.of(c), userEvent: 'input.complete' });
+};
 const douComplete: CompletionSource = (c) => {
   const w = c.matchBefore(/[\p{L}_][\p{L}\p{N}_]*/u);
   if (!w || (w.from === w.to && !c.explicit)) return null;
@@ -239,7 +251,7 @@ const douComplete: CompletionSource = (c) => {
     from: w.from,
     options: [
       ...Object.keys(DOU_KEYWORDS).map((k) => ({ label: k, type: 'keyword', info: () => explainDou(k) })),
-      ...Object.entries(DOU_BUILTINS).map(([k, b]) => ({ label: k, apply: k + '(', detail: `(${b.args.join(', ')})`, type: 'function', info: () => explainDou(k) })),
+      ...Object.entries(DOU_BUILTINS).map(([k, b]) => ({ label: k, apply: callName, detail: `(${b.args.join(', ')})`, type: 'function', info: () => explainDou(k) })),
       ...Object.keys(DOU_CONSTS).map((k) => ({ label: k, type: 'constant' })),
       ...[...own].filter((n) => !skip(n)).map((n) => ({ label: n, type: 'variable', boost: 1 })),
     ],

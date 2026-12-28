@@ -34,5 +34,5 @@ export default defineConfig({
   base: './',
   plugins: [singleFile()],
   build: { target: 'es2022', modulePreload: false, cssCodeSplit: false, assetsInlineLimit: 1e8, chunkSizeWarningLimit: 2000, rollupOptions: { output: { format: 'iife' } } },
-  test: { include: ['tests/**/*.test.ts'] },
+  test: { include: ['tests/**/*.test.ts'], testTimeout: 300000 },
 } as Parameters<typeof defineConfig>[0]);

@@ -6,7 +6,7 @@ import { hide, pixelsNeeded, reveal } from '../core/stego';
 import { app } from './app';
 import { download, esc, h, toast } from './dom';
 
-const fileName = (c: Cart) => c.name.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名卡带';
+export const fileName = (c: Cart) => c.name.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名卡带';
 
 export const exportShelf = (list: Shelved[]) => download(`豆腐机备份-${new Date().toLocaleDateString('sv')}.tofu`, encodeShelf(list));
 export const exportCart = (c: Cart) => download(`${fileName(c)}.tofu`, encodeCart(c));
@@ -26,9 +26,9 @@ function screenCanvas(scale: number) {
   c.drawImage(a, 0, 0, b.width, b.height);
   return b;
 }
-const save = (cv: HTMLCanvasElement, name: string) => cv.toBlob((b) => b && download(name, b, 'image/png'), 'image/png');
+export const saveCanvas = (cv: HTMLCanvasElement, name: string) => cv.toBlob((b) => b && download(name, b, 'image/png'), 'image/png');
 
-export const exportShot = () => save(screenCanvas(4), `${fileName(app.cart)}-截图.png`);
+export const exportShot = () => saveCanvas(screenCanvas(4), `${fileName(app.cart)}-截图.png`);
 
 /** 从时间倒流的记录里取出最近几秒，重演一遍录成动图；每 3 帧取 1 帧，即每秒 20 张 */
 export function exportGif(seconds = 5) {
@@ -69,7 +69,7 @@ export async function exportPng(cart: Cart) {
   const img = c.getImageData(0, 0, W, H);
   hide(img.data, data);
   c.putImageData(img, 0, 0);
-  save(cv, `${fileName(cart)}.png`);
+  saveCanvas(cv, `${fileName(cart)}.png`);
 }
 
 /** 读取卡带文件、图片卡带、单文件网页或整架备份 */

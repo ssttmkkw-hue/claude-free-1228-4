@@ -98,6 +98,7 @@ const exportMenu = h('details', { class: 'menu' }, h('summary', null, '导出'),
   ['画面截图', '512×512 PNG', () => exportShot()],
 ] as const).map(([t, d, f]) => h('button', { onclick: () => { exportMenu.open = false; void f(); } }, h('b', null, t), h('span', null, d)))));
 addEventListener('pointerdown', (e) => { if (!exportMenu.contains(e.target as Node)) exportMenu.open = false; });
+exportMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { exportMenu.open = false; exportMenu.querySelector('summary')!.focus(); } });
 const step = () => (app.cart.lang === 'dou' ? app.stepLine() : app.step());
 const header = h('header', null,
   h('div', { class: 'logo' }, h('span', { class: 'cube', 'aria-hidden': 'true' }), h('div', null, h('b', null, '豆腐机'), h('small', null, 'TOFU-8'))),
@@ -183,6 +184,7 @@ app.on('build', () => {
   status.className = 'status ' + (b.ok ? 'ok' : 'bad');
   status.textContent = b.ok ? `没有错误　机器码 ${b.size} 字节${app.cart.lang === 'dou' ? '　豆语' : ''}` : `第 ${b.errors[0].line} 行：${b.errors[0].msg}${b.errors.length > 1 ? `（共 ${b.errors.length} 处错误）` : ''}`;
 });
+app.on('saved', () => { if (name.value !== app.cart.name) name.value = app.cart.name; });
 app.on('run', () => { pauseBtn.textContent = app.running ? '暂停' : '继续'; });
 
 // —— 全局快捷键、拖放、收尾 ——

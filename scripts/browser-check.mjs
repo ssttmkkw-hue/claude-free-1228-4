@@ -72,6 +72,23 @@ await check('撤销与重做', async () => {
   return undone !== drawn && redone === drawn && (await tiles()) === undone;
 });
 
+await check('图案表导出、修改后导入，可撤销', async () => {
+  const sum = () => state(() => window.tofu.cart.tiles.join());
+  const before = await sum();
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出图案表' }).click()]);
+  await d.saveAs(shots + 'tiles.png');
+  await page.locator('.sheet').first().click({ position: { x: 3, y: 3 } }); // 从第 0 个图案放起
+  await page.locator('.tile-file').setInputFiles(shots + 'tiles.png');
+  await page.waitForTimeout(300);
+  if ((await sum()) !== before) throw new Error('原样导入后不一致');
+  // 一张 256×256 的纯红大图：缩小后铺满
+  const red = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#e02020'; g.fillRect(0, 0, 256, 256); return c.toDataURL().split(',')[1]; });
+  await page.locator('.tile-file').setInputFiles({ name: 'red.png', mimeType: 'image/png', buffer: Buffer.from(red, 'base64') });
+  await page.waitForTimeout(300);
+  if (!(await state(() => window.tofu.cart.tiles.every((v) => v === 0x44) && window.tofu.machine.mem[0xbfff] === 0x44))) throw new Error('没有铺满红色');
+  await page.locator('.sprites').getByRole('button', { name: '撤销' }).click();
+  return (await sum()) === before;
+});
 await check('填充工具：左键上色，右键擦除', async () => {
   await tab('精灵');
   const b = await page.locator('.sheet').first().boundingBox();
@@ -138,6 +155,13 @@ await check('多首曲子：标记、新建、试听与停止', async () => {
   await page.locator('.music').getByRole('button', { name: '撤销' }).click();
   await page.locator('.music').getByRole('button', { name: '撤销' }).click();
   return (await marks()) === '›↻■';
+});
+
+await check('曲子导出为 WAV，浏览器能解码', async () => {
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出 WAV' }).click()]);
+  await d.saveAs(shots + 'song.wav');
+  const s = await page.evaluate(async (b) => { const a = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)).buffer); return [a.duration, Math.max(...a.getChannelData(0).slice(0, 44100))]; }, readFileSync(shots + 'song.wav').toString('base64'));
+  if (s[0] < 2 || s[1] < 0.02) throw new Error(s.join());
 });
 
 await tab('教程');
@@ -307,6 +331,45 @@ await check('最高分存档：重开与刷新后仍在，可清除', async () =
   await page.getByRole('button', { name: '清除存档' }).click();
   await state(() => window.tofu.run());
   return (await state(() => window.tofu.machine.mem[0xc680])) === 0;
+});
+await check('两个标签页改同一张卡带，谁也不盖掉谁', async () => {
+  await tab('卡带架');
+  await page.getByRole('button', { name: '新建汇编卡带' }).click();
+  await code('HLT ; 最初');
+  await page.waitForTimeout(700);
+  const other = await ctx.newPage();
+  other.on('pageerror', (e) => problems.push('第二个标签页异常：' + e.message));
+  await other.goto(url);
+  await other.waitForTimeout(300);
+  await code('HLT ; 第一页的修改');
+  await page.waitForTimeout(700);
+  await other.evaluate(() => { const v = window.tofuEditor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: 'HLT ; 第二页的修改' } }); });
+  await other.waitForTimeout(700);
+  const name = await other.locator('.cart-name').inputValue();
+  await other.evaluate(() => { const v = window.tofuEditor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '，再改' } }); });
+  await other.waitForTimeout(700);
+  await other.close();
+  const all = await state(() => Object.keys(localStorage).filter((k) => k.startsWith('tofu8:cart:')).map((k) => JSON.parse(JSON.parse(localStorage.getItem(k)).data).source).filter((s) => /页的修改/.test(s)).sort().join('|'));
+  if (all !== 'HLT ; 第一页的修改|HLT ; 第二页的修改，再改' || !name.endsWith('（另存）')) throw new Error(all + ' / ' + name);
+});
+await check('补全函数名时括号不会重复', async () => {
+  await tab('卡带架');
+  await page.getByRole('button', { name: '新建豆语卡带' }).click();
+  for (const [rest, want] of [['(1)', '清屏(1)'], ['', '清屏(']]) {
+    await code(rest);
+    await page.evaluate(() => { const v = window.tofuEditor.view; v.focus(); v.dispatch({ selection: { anchor: 0 } }); });
+    await page.keyboard.type('清屏');
+    await page.keyboard.press('Control+Space');
+    await page.waitForSelector('.cm-tooltip-autocomplete');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Enter');
+    const t = await state(() => window.tofu.cart.source);
+    if (t !== want) throw new Error(t);
+  }
+  await page.keyboard.press('Control+f');
+  await page.waitForTimeout(150);
+  await shot('21-search');
+  await page.keyboard.press('Escape');
 });
 await check('调试器跟着最新程序显示符号', async () => {
   await tab('卡带架');

@@ -3,6 +3,8 @@ import { MEM, PALETTE_HEX, PALETTE_NAMES } from '../core/hw';
 import { hex } from '../core/cpu';
 import { app } from './app';
 import { h, toast } from './dom';
+import { fitImage, placeImage, sheetPixels } from '../core/image';
+import { fileName, saveCanvas } from './share';
 import { createUndo } from './undo';
 
 const css = PALETTE_HEX.map((c) => '#' + c);
@@ -123,6 +125,32 @@ export function createSprites(): HTMLElement {
     draw();
   });
 
+  // —— 与外部画图软件交换 ——
+  const importImage = async (f: File) => {
+    const bmp = await createImageBitmap(f, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }).catch(() => null);
+    if (!bmp) return toast('这个文件不是浏览器能打开的图片', true);
+    const { w, h: hh } = fitImage(bmp.width, bmp.height);
+    const cv = h('canvas', { width: w, height: hh });
+    const c = cv.getContext('2d')!;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(bmp, 0, 0, w, hh);
+    const { tiles, cut } = placeImage(app.cart.tiles, cur, c.getImageData(0, 0, w, hh).data, w, hh);
+    snap();
+    tiles.forEach((v, i) => app.poke('tiles', i, v));
+    changed();
+    toast(`已从图案 ${cur} 开始放入 ${w}×${hh} 的图片${w < bmp.width ? `（原图 ${bmp.width}×${bmp.height}，已缩小）` : ''}${cut ? '，超出图案表的部分被裁掉了' : ''}`);
+  };
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true, class: 'tile-file', onchange: () => {
+    const f = file.files?.[0];
+    file.value = '';
+    if (f) void importImage(f);
+  } });
+  const exportSheet = () => {
+    const cv = h('canvas', { width: 128, height: 128 });
+    cv.getContext('2d')!.putImageData(new ImageData(sheetPixels(app.cart.tiles), 128, 128), 0, 0);
+    saveCanvas(cv, `${fileName(app.cart)}-图案.png`);
+  };
+
   const swatches = css.map((c, i) => h('button', { class: 'swatch', style: `background:${i ? c : ''}`, title: i ? `${i} ${PALETTE_NAMES[i]}` : '0 透明', 'aria-label': `颜色 ${i} ${PALETTE_NAMES[i]}`, onclick: () => setColor(i) }));
   const setColor = (i: number) => {
     color = i;
@@ -144,13 +172,14 @@ export function createSprites(): HTMLElement {
       h('div', { class: 'row' },
         h('button', { onclick: transform((x, y) => [size - 1 - x, y]) }, '左右翻转'), h('button', { onclick: transform((x, y) => [x, size - 1 - y]) }, '上下翻转'),
         h('button', { onclick: transform((x, y) => [y, size - 1 - x]) }, '旋转'),
-        h('button', { title: '左移', onclick: transform((x, y) => [x + 1, y]) }, '←'), h('button', { title: '右移', onclick: transform((x, y) => [x - 1, y]) }, '→'),
-        h('button', { title: '上移', onclick: transform((x, y) => [x, y + 1]) }, '↑'), h('button', { title: '下移', onclick: transform((x, y) => [x, y - 1]) }, '↓')),
+        h('span', { class: 'seg' }, h('button', { title: '左移', onclick: transform((x, y) => [x + 1, y]) }, '←'), h('button', { title: '右移', onclick: transform((x, y) => [x - 1, y]) }, '→'),
+        h('button', { title: '上移', onclick: transform((x, y) => [x, y + 1]) }, '↑'), h('button', { title: '下移', onclick: transform((x, y) => [x, y - 1]) }, '↓'))),
       h('div', { class: 'row' },
         h('button', { onclick: () => { clip = grab(); toast('已复制图案'); } }, '复制'),
         h('button', { onclick: () => (clip && clip.length === size * size ? act(() => paste(clip!))() : toast('先复制一个同样大小的图案')) }, '粘贴'),
         h('button', { onclick: act(() => paste(new Array(size * size).fill(0))) }, '清空'), undo.buttons())),
     h('div', { class: 'spr-sheet' }, h('div', { class: 'row' }, label), h('div', { class: 'sheet-wrap' }, sheet, mark), note,
+      h('div', { class: 'row' }, h('button', { title: '从选中的图案开始放入，颜色自动换成最接近的；透明处保持透明', onclick: () => file.click() }, '导入图片'), h('button', { title: '128×128 的 PNG，可以用别的画图软件修改后再导入', onclick: exportSheet }, '导出图案表'), file),
       h('p', { class: 'hint' }, '左键画，右键擦，Alt 点击取色。精灵和图块共用这 256 个图案，程序运行时修改会立刻出现在画面上。16×16 模式对应属性 SPR_BIG。')));
   el.addEventListener('keydown', (e) => { undo.key(e); });
   app.on('cart', () => { undo.clear(); draw(); });

@@ -33,6 +33,8 @@ export function saveSlot(id: string, cart: Cart, current = true): boolean {
 export function loadSlot(id: string): Cart | null {
   return safe(() => decodeCart(JSON.parse(localStorage.getItem(PRE + id)!).data), null);
 }
+/** 上次写入的时间；没有这张卡带时为 null。用来发现别的标签页动过它 */
+export const slotTime = (id: string): number | null => safe(() => JSON.parse(localStorage.getItem(PRE + id)!).time as number, null);
 export function listSlots(): Slot[] {
   return safe(() => {
     const out: Slot[] = [];

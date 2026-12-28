@@ -40,4 +40,4 @@ it('跳跳豆腐：12 颗黄豆全部够得着', () => {
     }
   }
   expect(beans.filter((b) => !got.has(b)).map((b) => [b % 32, b >> 5])).toEqual([]);
-}, 60000);
+});

@@ -34,8 +34,8 @@ export const DOU_KEYWORDS = dict<string>({
   变量: '声明变量，例如：变量 x = 60, y。值的范围是 0–255，超出会绕回。函数里声明的变量只在函数内有效。',
   大变量: '能装下 0–65535 的变量，占两个字节，适合分数和精细的坐标。例如：大变量 分数 = 0。式子里只要有大变量，整个式子都按 16 位计算。',
   常量: '给数字起名字，编译时就算好。例如：常量 速度 = 2',
-  数组: '一排变量，例如：数组 星X[48]，用 星X[3] 访问，编号从 0 开始，最多 256 个。',
-  大数组: '每格能装 0–65535 的数组，最多 256 格。例如：大数组 球X[8]，用 球X[i] 访问。适合一群东西的精细坐标和速度。',
+  数组: '一排变量，例如：数组 星X[48]，用 星X[3] 访问，编号从 0 开始，最多 256 个。可以直接给初值：数组 血[] = 3, 3, 5',
+  大数组: '每格能装 0–65535 的数组，最多 256 格。例如：大数组 球X[8]，用 球X[i] 访问。适合一群东西的精细坐标和速度，也可以给初值。',
   数据: '只读的一串数或文字，例如：数据 高度表 = 3, 5, 8，也可以是 "TEXT"。',
   函数: '把一段程序包起来反复使用。例如：函数 加倍(n) { 返回 n * 2 }。不支持递归。',
   返回: '结束函数，可以带回一个值。',
@@ -449,11 +449,20 @@ export function compileDou(source: string): DouResult {
         do {
           const t = newName(what);
           need('[', `应写成「${what} 名字[个数]」`);
-          const n = constant('数组大小');
+          let n = is(']') ? 0 : constant('数组大小');
+          const auto = is(']') && toks[i - 1].s === '[';
           need(']', '缺少右方括号');
+          const init: Expr[] = [];
+          if (eat('=')) {
+            // 初值一直列到语句结束；逗号后面可以换行
+            do { skipNl(); init.push(expr()); } while (eat(','));
+            if (auto) n = init.length;
+          } else if (auto) fail(`方括号里要写个数；后面列出初值时才能省略，例如「${what} ${t.s}[] = 1, 2, 3」`, t);
           if (n < 1 || n > 256) fail('数组大小应在 1 到 256 之间', t);
+          if (init.length > n) fail(`「${t.s}」只有 ${n} 格，却给了 ${init.length} 个初值`, init[n].p);
           arrays.set(t.s, n);
           if (what === '大数组') wideArrays.add(t.s);
+          init.forEach((e, k) => main.push({ k: 'set', to: { k: 'idx', n: t.s, i: { k: 'num', v: k, p: e.p }, p: e.p }, e, p: e.p }));
         } while (eat(','));
         endStmt();
       } else if (eat('数据')) {
@@ -755,6 +764,8 @@ export function compileDou(source: string): DouResult {
     if (wideName(n)) { wideValue(e); emit(`ST  [${t}], P0`); }
     else { value(e); emit(`ST  [${t}], R0`); }
   };
+  /** 次数、要写出的数：直接写大于 255 的数字也行，不必先存进大变量 */
+  const bigOrWide = (e: Expr) => isWide(e) || (e.k === 'num' && e.v > 255);
   /** 求值并按「是否为零」设置标志 */
   const test = (e: Expr) => {
     if (isWide(e)) { wideValue(e); emit('OR  R0, R1'); }
@@ -892,7 +903,7 @@ export function compileDou(source: string): DouResult {
         return emit('CALL lib_写字');
       }
       case '写数': {
-        const big = isWide(a[2]);
+        const big = bigOrWide(a[2]);
         const t = big ? 't_大数' : 't_数';
         poke([[a[0], 'GX'], [a[1], 'GY'], [a[2], t, big], [a[3], 'GCOL']]);
         temps.set(t, big ? 2 : 1);
@@ -1078,7 +1089,7 @@ export function compileDou(source: string): DouResult {
       }
       case 'times': {
         const c = fresh('计数'), top = fresh('重复'), next = fresh('下一次'), end = fresh('重复完');
-        const big = isWide(s.n), reg = big ? 'P0' : 'R0';
+        const big = bigOrWide(s.n), reg = big ? 'P0' : 'R0';
         temps.set(c, big ? 2 : 1);
         (big ? wideValue : value)(s.n);
         emit(`ST  [${c}], ${reg}`);

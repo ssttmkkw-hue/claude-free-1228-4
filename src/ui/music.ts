@@ -3,7 +3,9 @@ import { STEPS, PATTERNS, SONG_LOOP, SONG_STOP, apuFrame, apuSnapshot, apuWrite,
 import { MEM } from '../core/hw';
 import { noteName } from '../content/song';
 import { app } from './app';
-import { h, toast } from './dom';
+import { encodeWav, renderSong } from '../core/wav';
+import { download, h, toast } from './dom';
+import { fileName } from './share';
 import { createUndo } from './undo';
 
 const CHN = ['方波一', '方波二', '三角波', '噪声'];
@@ -170,6 +172,15 @@ export function createMusic(): HTMLElement {
         h('button', { class: 'seg-end', title: `放完之后：${what}。点击切换`, 'aria-label': `第 ${i + 1} 项放完之后：${what}`, onclick: () => { snap(); poke(2 + i, nextEnd(v, last)); draw(); } }, mark)),
     ];
   };
+  const exportWav = () => {
+    toast('正在合成声音…');
+    // 让提示先显示出来，再开始计算
+    setTimeout(() => {
+      const pcm = renderSong(M(), song);
+      download(`${fileName(app.cart)}${songs() > 1 ? `-曲${song}` : ''}.wav`, encodeWav(pcm) as BlobPart, 'audio/wav');
+      toast(`已导出 ${(pcm.length / 44100).toFixed(1)} 秒的 WAV`);
+    }, 30);
+  };
   const append = (fresh: boolean) => {
     const len = length();
     if (len >= 64) return toast('顺序表最多 64 项');
@@ -202,7 +213,7 @@ export function createMusic(): HTMLElement {
   };
 
   const el = h('section', { class: 'pane music', tabindex: '-1' },
-    h('div', { class: 'row' }, playSong, playPat, tempo.el, undo.buttons(), h('button', { onclick: () => { snap(); for (let i = 0; i < 256; i++) poke(0x100 + pat * 256 + i, 0); draw(); } }, '清空这段')),
+    h('div', { class: 'row' }, playSong, playPat, tempo.el, undo.buttons(), h('button', { title: '把这首曲子存成声音文件；循环的曲子存一遍，首尾相接', onclick: () => exportWav() }, '导出 WAV'), h('button', { onclick: () => { snap(); for (let i = 0; i < 256; i++) poke(0x100 + pat * 256 + i, 0); draw(); } }, '清空这段')),
     h('div', { class: 'row' }, h('b', null, '曲目顺序'), order),
     h('div', { class: 'mus-body' },
       h('div', { class: 'mus-left' }, h('div', { class: 'row' }, h('b', null, '段落'), pats), grid),

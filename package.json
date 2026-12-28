@@ -1,6 +1,6 @@
 {
   "name": "tofu-8",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "description": "豆腐机 TOFU-8：自制 8 位幻想主机",

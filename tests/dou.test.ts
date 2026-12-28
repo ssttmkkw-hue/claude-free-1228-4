@@ -338,6 +338,10 @@ describe('豆语：错误信息', () => {
     ['变量 x = 5 / 0', /除以了 0/],
     ['左 = 3', /常量，不能改变/],
     ['变量 x = (1 + 2', /右括号/],
+    ['数组 a[2] = 1, 2, 3', /只有 2 格，却给了 3 个初值/],
+    ['数组 a[]', /要写个数/],
+    ['数组 a[] = 1, 300', /超出了一个字节/],
+    ['重复 70000 次 { }', /0–65535/],
   ];
   for (const [s, re] of t) it(s.replace(/\n/g, ' ⏎ '), () => expect(err(s)).toMatch(re));
   it('一处写错不会让后面跟着报错', () => {
@@ -354,6 +358,19 @@ describe('豆语：错误信息', () => {
   });
 });
 
+it('数组初值：推算个数、换行、式子、补零', () => {
+  const r = exec('变量 k = 7\n数组 甲[] = 3, k + 1,\n  5\n数组 乙[4] = 9, 8\n大数组 丙[] = 300, 0 - 1, k * 100\n函数 f() { 返回 甲[1] }\n变量 和 = f() + 乙[1]');
+  expect([0, 1, 2].map((i) => r.at('甲', i))).toEqual([3, 8, 5]);
+  expect([0, 1, 2, 3].map((i) => r.at('乙', i))).toEqual([9, 8, 0, 0]);
+  expect(r.r.symbols.get('甲')!.size).toBe(3);
+  expect([0, 1, 2].map((i) => r.at('丙', i) | (r.at('丙', i + 3) << 8))).toEqual([300, 65535, 700]);
+  expect(r.v('和')).toBe(16);
+});
+it('重复与写数可以直接用大于 255 的数字', () => {
+  expect(exec('大变量 n\n重复 300 次 { n += 1 }').w('n')).toBe(300);
+  const a = exec('写数(0, 0, 65535, 7)').m, b = exec('写字(0, 0, "65535", 7)').m;
+  expect(a.mem.slice(0x8000, 0xa000)).toEqual(b.mem.slice(0x8000, 0xa000));
+});
 it('行号对照：断点落在豆语的行上', () => {
   const r = compileCart({ lang: 'dou', source: '变量 x\n\nx = 5\nx = 6' });
   expect([...r.lineAddr.keys()]).toEqual([3, 4]);

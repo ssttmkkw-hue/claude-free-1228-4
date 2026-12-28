@@ -9,7 +9,7 @@ import { History } from '../core/history';
 import { breakAddrs, stepLine, stepOver, type StepResult } from '../core/stepper';
 import { Speaker } from './audio';
 import { toast } from './dom';
-import { getPref, loadSave, newId, saveSlot, setCurrent, storeSave } from './store';
+import { getPref, loadSave, newId, saveSlot, setCurrent, slotTime, storeSave } from './store';
 
 export type Ev = 'cart' | 'edit' | 'build' | 'run' | 'frame' | 'stop' | 'saved' | 'show';
 
@@ -39,6 +39,8 @@ class App {
   private buildTimer = 0;
   private saveTimer = 0;
   private dirty = false;
+  /** 这个标签页最后一次读写卡带架上这张卡带时，它的保存时间 */
+  private stamp: number | null = null;
 
   on(ev: Ev, f: () => void) {
     if (!this.listeners.has(ev)) this.listeners.set(ev, new Set());
@@ -57,6 +59,7 @@ class App {
     this.machine.watch.clear(); // 监视的地址属于上一张卡带
     this.cart = { ...cart, tiles: cart.tiles.slice(), map: cart.map.slice(), music: cart.music.slice() };
     this.slot = slot;
+    this.stamp = slot ? slotTime(slot) : null;
     if (!this.standalone) setCurrent(slot);
     this.started = false; // 先关机，界面才不会继续显示上一张卡带的变量
     this.stop();
@@ -70,12 +73,7 @@ class App {
 
   /** 任何修改都要调用：安排自动保存；源代码变化时重新编译检查错误 */
   touch(source = false) {
-    if (!this.slot) {
-      // 示例被修改后另存一份，游戏记录也跟着带过去
-      const ram = this.started ? this.machine.saveRam() : loadSave(this.saveKey);
-      this.slot = newId();
-      if (ram) storeSave(this.saveKey, ram);
-    }
+    if (!this.slot) this.fork(); // 示例被修改后另存一份
     this.dirty = true;
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.flushSave(), 500);
@@ -85,11 +83,26 @@ class App {
     }
     this.emit('edit');
   }
+  /** 换一个新编号，游戏记录也跟着带过去 */
+  private fork() {
+    const ram = this.started ? this.machine.saveRam() : loadSave(this.saveKey);
+    this.slot = newId();
+    this.stamp = null;
+    if (ram) storeSave(this.saveKey, ram);
+  }
   /** 把没存的修改写进浏览器；写不进去返回 false，下次会再试 */
   flushSave(): boolean {
     clearTimeout(this.saveTimer);
     if (!this.dirty) return true;
+    // 同一张卡带在别的标签页里改过：两边都留下，谁也不盖掉谁
+    const theirs = this.slot && slotTime(this.slot);
+    if (theirs && theirs !== this.stamp) {
+      this.fork();
+      this.cart.name = this.cart.name.slice(0, 35) + '（另存）';
+      toast('这张卡带在另一个标签页里改过，这里的修改已另存为一张新卡带');
+    }
     this.dirty = this.slot !== null && !saveSlot(this.slot, this.cart);
+    if (this.slot && !this.dirty) this.stamp = slotTime(this.slot);
     if (this.dirty) toast('自动保存失败：浏览器本地空间不足或被禁用，请导出卡带备份', true);
     this.emit('saved');
     return !this.dirty;

@@ -30,7 +30,7 @@ it('砸豆腐：自动接球能过关，分数超过 255，输光后记录最高
   expect(left).toBe(v('剩'));
   for (let f = 0; f < 3000 && !m.saveRam()[1]; f++) { m.setInput(4 | (f & 1 ? 16 : 0), 0); m.runFrame(); }
   expect(m.saveRam()[0] | (m.saveRam()[1] << 8)).toBe(w('分数'));
-}, 60000);
+});
 
 const drive = (m: Machine, n: number) => {
   for (let f = 0; f < n; f++) {
@@ -154,4 +154,4 @@ it('打辣椒：自动瞄准能得分，输光后记录最高分，结束曲只�
   for (let f = 0; f < 300; f++) frame(0);
   expect(m.saveRam()[0] | (m.saveRam()[1] << 8)).toBe(w());
   expect(m.mem[0xc640]).toBe(0);
-}, 60000);
+});
