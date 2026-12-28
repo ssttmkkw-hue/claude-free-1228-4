@@ -6,7 +6,7 @@ import { newCart, type Cart } from '../core/cart';
 import { app } from './app';
 import { h, md, toast } from './dom';
 import { exportCart, exportShelf } from './share';
-import { deleteSlot, getPref, listSlots, loadSlot, newId, saveSlot, setPref } from './store';
+import { deleteSlot, getPref, listSlots, loadSave, loadSlot, newId, saveSlot, setPref } from './store';
 
 export function createTutorial(openLesson: (c: Cart) => void): HTMLElement {
   let cur = Math.min(LESSONS.length - 1, +getPref('lesson', '0'));
@@ -36,9 +36,10 @@ export function createTutorial(openLesson: (c: Cart) => void): HTMLElement {
 
 export function createLibrary(open: (c: Cart, slot: string | null, run: boolean) => void, pickFile: () => void): HTMLElement {
   const mine = h('div', { class: 'shelf' });
-  const backup = h('button', { title: '把「我的卡带」全部存进一个文件；用「从文件导入」恢复', onclick: () => {
+  const backup = h('button', { title: '把「我的卡带」连同游戏存档存进一个文件；用「从文件导入」恢复', onclick: () => {
     app.flushSave();
-    const list = listSlots().map((s) => loadSlot(s.id)).filter((c) => c !== null);
+    app.flushRam();
+    const list = listSlots().flatMap((s) => { const c = loadSlot(s.id); return c ? [{ ...c, save: loadSave(s.id) }] : []; });
     exportShelf(list);
     toast(`已备份 ${list.length} 张卡带`);
   } }, '备份全部');

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { build, run } from './helpers';
-import { decodeCart, decodeFile, encodeCart, encodeShelf, newCart } from '../src/core/cart';
+import { defaultMusic, decodeCart, decodeFile, encodeCart, encodeShelf, newCart } from '../src/core/cart';
 import { DEFAULT_PALETTE } from '../src/core/hw';
 import { getPixel } from '../src/core/video';
-import { Synth, noteFreq } from '../src/core/apu';
+import { SONG_LOOP, SONG_STOP, Synth, noteFreq } from '../src/core/apu';
+import { Machine } from '../src/core/machine';
 
 const rgb = (m: { screen: Uint8ClampedArray }, x: number, y: number) => [...m.screen.slice((y * 128 + x) * 4, (y * 128 + x) * 4 + 3)];
 const pal = (c: number) => [...DEFAULT_PALETTE.slice(c * 3, c * 3 + 3)];
@@ -64,6 +65,26 @@ describe('声音', () => {
     for (let i = 0; i < 6; i++) m.runFrame();
     expect(m.sound()[1]).toBe(0);
   });
+  it('多首曲子：各自循环，只放一遍的会停下', () => {
+    // 三首：段 0→1 循环；段 2 只放一遍；段 3 循环（末项不用标记）
+    const music = defaultMusic();
+    music[0] = 1; music[1] = 4;
+    music.set([0, 1 | SONG_LOOP, 2 | SONG_STOP, 3], 2);
+    for (let p = 0; p < 4; p++) music[0x100 + p * 256] = 60 + p;
+    music[0x84 - 4 + 1] = 0; // 乐器一不衰减，停止时应当被关掉
+    const play = (n: number, frames: number) => {
+      const m = new Machine();
+      m.load({ chunks: [], music });
+      m.write(0xc640, n);
+      const heard: number[] = [];
+      for (let i = 0; i < frames; i++) { m.runFrame(); if (i % 32 === 0) heard.push(m.sound()[1] ? m.mem[0xc620] : 0); }
+      return [...heard, m.mem[0xc640]];
+    };
+    expect(play(1, 160)).toEqual([60, 61, 60, 61, 60, 1]);
+    expect(play(2, 96)).toEqual([62, 0, 0, 0]);
+    expect(play(3, 96)).toEqual([63, 63, 63, 3]);
+    expect(play(9, 64)).toEqual([60, 61, 9]); // 没有第 9 首，放第一首
+  });
   it('音符表', () => expect([noteFreq(60), noteFreq(72), noteFreq(0)]).toEqual([262, 523, 0]));
   it('合成器输出频率正确的波形', () => {
     const s = new Synth(48000);
@@ -114,6 +135,11 @@ describe('调试与存档', () => {
   it('整架备份往返，坏卡带指出是第几张', () => {
     const list = [newCart({ name: '甲', source: 'HLT' }), newCart({ name: '乙', lang: 'dou', source: '停机' })];
     expect(decodeFile(encodeShelf(list))).toEqual(list);
+    const save = new Uint8Array(64).fill(9, 3, 7);
+    const back = decodeFile(encodeShelf([{ ...list[0], save }, list[1]]));
+    expect([back[0].save, back[1].save]).toEqual([save, undefined]);
+    expect('save' in back[1]).toBe(true);
+    expect('save' in decodeFile(encodeCart(list[0]))[0]).toBe(false);
     expect(decodeFile(encodeCart(list[0]))).toEqual([list[0]]);
     expect(() => decodeFile('{"format":"tofu8-shelf","version":1,"carts":[]}')).toThrow(/没有卡带/);
     expect(() => decodeFile(encodeShelf(list).replace('"source": "停机"', '"x": 1'))).toThrow(/第 2 张/);

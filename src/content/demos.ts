@@ -1,6 +1,7 @@
 /** 进阶示例：平台跳跃（豆语 + 地图 + 音乐）与光栅演示（汇编 + 扫描线中断） */
 import { newCart, paintTiles, type Cart } from '../core/cart';
 import { glyph } from '../core/font';
+import { SONG_LOOP, SONG_STOP } from '../core/apu';
 import { makeSong } from './song';
 
 const jumpSrc = `// ═══════════════════════════════════════
@@ -122,6 +123,7 @@ const jumpSrc = `// ════════════════════
 
   如果 吃到 == 总数 且 非 结束了 {
     结束了 = 1
+    音乐(2)               // 第 2 首是过关乐句，只放一遍
     写字(34, 20, "DOU FU DA REN!", 4)
   }
 }
@@ -161,7 +163,7 @@ const jumpTiles = paintTiles({
 });
 
 const drums = 'C3 . F#6 . D5 . F#6 . C3 . F#6 . D5 . F#6 F#6 C3 . F#6 . D5 . F#6 . C3 C3 F#6 . D5 . D5 .';
-const jumpMusic = makeSong(7, [0, 1, 0, 2], [
+const jumpMusic = makeSong(7, [0, 1, 0, 2 | SONG_LOOP, 3 | SONG_STOP], [
   [
     [0, 'E5 . G5 . A5 . G5 E5 D5 . E5 . C5 . . . A4 . C5 . D5 . E5 . D5 . . . . . G4 .'],
     [0, '. '.repeat(32)],
@@ -179,6 +181,12 @@ const jumpMusic = makeSong(7, [0, 1, 0, 2], [
     [0, '. '.repeat(32)],
     [2, 'F2 . . F2 C3 . . . C3 . . C3 G3 . . . D3 . . D3 A3 . . . G2 . . G2 G3 . D3 .'],
     [3, drums],
+  ],
+  [
+    [0, 'C5 . E5 . G5 . C6 . . G5 . C6 . . . . A5 . C6 . D6 . E6 . . D6 . C6 . . . .'],
+    [0, '. '.repeat(32)],
+    [2, 'C3 . . . E3 . . . G3 . . . C3 . . . F3 . . . G3 . . . C3 . G2 . C3 . . .'],
+    [3, 'C3 . . . C3 . . . C3 . . . D5 . . . C3 . . . C3 . D5 . D5 . D5 . D5 . . .'],
   ],
 ], [9, 4, 1, 0, 8, 0, 2, 0, 13, 6, 2, 0, 9, 1, 0, 0]);
 

@@ -52,6 +52,25 @@ describe('豆语：语句', () => {
     expect(exec('变量 x\n循环 { x += 1\n 如果 x == 9 { 跳出 } }').v('x')).toBe(9);
     expect(exec('变量 s\n从 i = 1 到 10 { 如果 i % 2 { 继续 }\n s += i }').v('s')).toBe(30);
   });
+  it('每次：步长与倒数，不越过终点也不绕回', () => {
+    const seq = (a: number, b: number, s: number) => { const o: number[] = []; for (let i = a; s > 0 ? i <= b : i >= b; i += s) o.push(i); return o; };
+    for (const [a, b, s] of [[10, 0, -1], [10, 0, -2], [9, 0, -4], [255, 0, -100], [0, 255, 50], [0, 10, 3], [250, 255, 1], [3, 5, -1], [5, 3, 2], [7, 7, -3], [0, 0, -1], [0, 255, 255]]) {
+      const want = seq(a, b, s);
+      for (const [decl, x, y] of [['', a, b], ['变量 a = ' + a + ', b = ' + b, 'a', 'b'], ['大变量 i', a, b], ['大变量 i, a = ' + a + ', b = ' + b, 'a', 'b']]) {
+        const r = exec(`${decl}\n变量 n\n大变量 和\n从 i = ${x} 到 ${y} 每次 ${s} { n += 1; 和 += i }`);
+        expect([r.v('n'), r.w('和')], `${decl} ${a}→${b} 每次 ${s}`).toEqual([want.length & 255, want.reduce((p, q) => p + q, 0)]);
+      }
+    }
+    const r = exec('大变量 i\n变量 n\n从 i = 65535 到 60000 每次 0 - 1000 { n += 1 }');
+    expect([r.v('n'), r.w('i')]).toEqual([6, 60535]);
+    expect(exec('变量 n\n从 i = 9 到 1 每次 -1 { 如果 i & 1 { 继续 }\n n += i }').v('n')).toBe(20);
+  });
+  it('每次：报错', () => {
+    expect(err('从 i = 0 到 9 每次 0 { }')).toMatch(/永远不会结束/);
+    expect(err('变量 k\n从 i = 0 到 9 每次 k { }')).toMatch(/编译时/);
+    expect(err('从 i = 0 到 9 每次 300 { }')).toMatch(/超出了一个字节/);
+    expect(err('大变量 n = 300\n从 i = n 到 0 每次 -1 { }')).toMatch(/循环变量「i」/);
+  });
   it('数组、数据、内存', () => {
     const { v, at, m } = exec(`数组 a[5]
 数据 表 = 3, 1,
@@ -90,6 +109,17 @@ describe('豆语：容易翻错的地方', () => {
     expect(exec(f + 'r = x > f()').v('r')).toBe(0);
     expect(exec(f + 'r = x <= f()').v('r')).toBe(1);
     expect(exec(f + 'a[x] = f()').at('a', 5)).toBe(7);
+  });
+  it('主程序和函数用同名循环变量，互不打乱（曾经死循环）', () => {
+    const f = '函数 f() { 从 i = 0 到 3 { n += 1 } }', main = '从 i = 0 到 9 { f() }';
+    for (const s of [[main, f], [f, main]]) expect(exec('变量 n\n' + s.join('\n')).v('n')).toBe(40);
+    // 明确声明过的外层变量仍然共用
+    expect(exec('变量 i\n函数 f() { 从 i = 0 到 3 { } }\nf()').v('i')).toBe(3);
+  });
+  it('带双下划线的名字不会撞在一起', () => expect(exec('函数 a(b__c) { 返回 b__c }\n函数 a__b(c) { 返回 c }\n变量 r = a(1) + a__b(2)').v('r')).toBe(3));
+  it('后来新增的内置名字可以被自己的定义取代，旧卡带照常能用', () => {
+    expect(exec('变量 每次 = 3, 较小 = 4\n函数 较大(a) { 每次 += 1\n 返回 a + 1 }\n变量 r = 每次 + 较大(较小)').v('r')).toBe(8);
+    expect(exec('函数 f(相差, 每次) { 返回 相差 - 每次 }\n变量 r = f(9, 2)').v('r')).toBe(7);
   });
   it('起始值为负的计数循环', () => expect(exec('变量 n\n从 i = 0 - 1 到 5 { n += 1 }').v('n')).toBe(0));
 });
@@ -231,6 +261,30 @@ a[i] = 第(i) + 第(1)
 });
 
 describe('豆语：内置函数', () => {
+  it('较大、较小、相差：8 位与 16 位', () => {
+    const nums = [0, 1, 100, 255, 256, 1000, 65535];
+    for (const a of nums) for (const b of nums) {
+      const want = [Math.max(a, b), Math.min(a, b), Math.abs(a - b)];
+      const r = exec(`大变量 a = ${a}, b = ${b}\n大变量 p = 较大(a, b), q = 较小(a, b), s = 相差(a, b)`);
+      expect([r.w('p'), r.w('q'), r.w('s')], `${a},${b}`).toEqual(want);
+      if (a > 255 || b > 255) continue;
+      const t = exec(`变量 a = ${a}, b = ${b}\n变量 p = 较大(a, b), q = 较小(a, ${b}), s = 相差(${a}, b)`);
+      expect([t.v('p'), t.v('q'), t.v('s')], `${a},${b}`).toEqual(want);
+    }
+    expect(exec('变量 a = 9, b = 4\n变量 r = 较小(较大(a, b), 相差(b, 20) + 1) * 2').v('r')).toBe(18);
+  });
+  it('相撞：与逐点比较的结果一致，边缘绕回也对', () => {
+    const cells = (x: number, w: number) => new Set(Array.from({ length: w }, (_, i) => (x + i) & 255));
+    const hit = (x1: number, w1: number, x2: number, w2: number) => { const s = cells(x1, w1); return [...cells(x2, w2)].some((v) => s.has(v)); };
+    const src: string[] = ['数组 r[200]'], want: number[] = [];
+    for (const [x, w] of [[0, 8], [250, 8], [60, 1], [100, 100]]) for (const [x2, w2] of [[0, 1], [7, 8], [8, 8], [252, 4], [61, 4], [53, 8], [52, 8], [200, 5], [199, 5]]) {
+      src.push(`r[${want.length}] = 相撞(${x}, 10, ${w}, 8, ${x2}, 17, ${w2}, 8)`); want.push(+hit(x, w, x2, w2));
+      src.push(`r[${want.length}] = 相撞(${x2}, ${x}, ${w2}, ${w}, ${x2}, ${x2}, 3, ${w2})`); want.push(+hit(x, w, x2, w2));
+      src.push(`r[${want.length}] = 相撞(${x}, 10, ${w}, 8, ${x2}, 18, ${w2}, 8)`); want.push(0);
+    }
+    const { at } = exec(src.join('\n'));
+    expect(want.map((_, i) => at('r', i))).toEqual(want);
+  });
   it('存档与读档', () => {
     const { m, v } = exec('变量 i = 3\n存档(0, 77)\n存档(i, 88)\n存档(i + 64, 读档(i) + 1)\n变量 a = 读档(0), b = 读档(i)');
     expect([v('a'), v('b'), m.mem[0xc680], m.mem[0xc683]]).toEqual([77, 89, 77, 89]);

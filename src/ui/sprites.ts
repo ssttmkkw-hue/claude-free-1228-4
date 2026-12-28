@@ -76,7 +76,7 @@ export function createSprites(): HTMLElement {
     paste(a.map((_, i) => { const [x, y] = f(i % size, (i / size) | 0); return a[((y + size) % size) * size + ((x + size) % size)]; }));
   });
 
-  const flood = (x: number, y: number) => {
+  const flood = (x: number, y: number, color: number) => {
     const from = get(x, y);
     if (from === color) return;
     const q = [[x, y]];
@@ -101,7 +101,7 @@ export function createSprites(): HTMLElement {
     if (tool === 'pick' || e.altKey) return setColor(get(x, y));
     snap();
     erase = e.button === 2;
-    if (tool === 'fill') { flood(x, y); return changed(); }
+    if (tool === 'fill') { flood(x, y, erase ? 0 : color); return changed(); }
     last = [x, y];
     put(x, y, erase ? 0 : color);
     changed();

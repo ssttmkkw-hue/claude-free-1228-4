@@ -1,5 +1,5 @@
 /** 分享：PNG 卡带、单文件网页、截图 */
-import { decodeFile, encodeCart, encodeShelf, type Cart } from '../core/cart';
+import { decodeFile, encodeCart, encodeShelf, type Cart, type Shelved } from '../core/cart';
 import { encodeGif } from '../core/gif';
 import { Machine } from '../core/machine';
 import { hide, pixelsNeeded, reveal } from '../core/stego';
@@ -8,7 +8,7 @@ import { download, esc, h, toast } from './dom';
 
 const fileName = (c: Cart) => c.name.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名卡带';
 
-export const exportShelf = (list: Cart[]) => download(`豆腐机备份-${new Date().toLocaleDateString('sv')}.tofu`, encodeShelf(list));
+export const exportShelf = (list: Shelved[]) => download(`豆腐机备份-${new Date().toLocaleDateString('sv')}.tofu`, encodeShelf(list));
 export const exportCart = (c: Cart) => download(`${fileName(c)}.tofu`, encodeCart(c));
 
 async function pipe(data: Uint8Array, t: CompressionStream | DecompressionStream) {
@@ -73,7 +73,7 @@ export async function exportPng(cart: Cart) {
 }
 
 /** 读取卡带文件、图片卡带、单文件网页或整架备份 */
-export async function readCarts(f: File): Promise<Cart[]> {
+export async function readCarts(f: File): Promise<Shelved[]> {
   if (f.size > 3e7) throw new Error('文件太大，不像是卡带');
   if (!/\.png$/i.test(f.name) && f.type !== 'image/png') {
     const text = await f.text();

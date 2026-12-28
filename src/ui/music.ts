@@ -1,9 +1,9 @@
 /** 四轨音乐追踪器。试听使用独立的音效芯片，不影响正在运行的程序。 */
-import { STEPS, PATTERNS, apuFrame, apuSnapshot, apuWrite, newApu } from '../core/apu';
+import { STEPS, PATTERNS, SONG_LOOP, SONG_STOP, apuFrame, apuSnapshot, apuWrite, newApu } from '../core/apu';
 import { MEM } from '../core/hw';
 import { noteName } from '../content/song';
 import { app } from './app';
-import { h } from './dom';
+import { h, toast } from './dom';
 import { createUndo } from './undo';
 
 const CHN = ['方波一', '方波二', '三角波', '噪声'];
@@ -13,6 +13,8 @@ const KEYS2 = 'q2w3er5t6y7ui';
 
 export function createMusic(): HTMLElement {
   let pat = 0, row = 0, ch = 0, oct = 4, ins = 0;
+  /** 正在编辑和试听第几首曲子，从 1 数 */
+  let song = 1;
   let play: null | { mem: Uint8Array; st: ReturnType<typeof newApu>; only: boolean; last: number; raf: number } = null;
   const M = () => app.cart.music;
   const off = (r: number, c: number) => 0x100 + (pat * STEPS + r) * 8 + c * 2;
@@ -33,7 +35,7 @@ export function createMusic(): HTMLElement {
     play = { mem: new Uint8Array(65536), st: newApu(), only, last: performance.now(), raf: 0 };
     for (let c = 0; c < 4; c++) play.mem[0xc623 + c * 8] = 2;
     syncPreview();
-    apuWrite(play.mem, play.st, 0xc640, 1);
+    apuWrite(play.mem, play.st, 0xc640, only ? 1 : song);
     const tick = (now: number) => {
       if (!play) return;
       play.raf = requestAnimationFrame(tick);
@@ -41,6 +43,7 @@ export function createMusic(): HTMLElement {
         if (now - play.last > 200) play.last = now;
         apuFrame(play.mem, play.st);
       }
+      if (!play.st.playing) return stop(); // 只放一遍的曲子放完了
       app.speaker.play(apuSnapshot(play.mem));
       if (!play.only) {
         const p = M()[2 + play.st.order] & 7;
@@ -147,10 +150,39 @@ export function createMusic(): HTMLElement {
   const playSong = h('button', { onclick: () => (play && !play.only ? stop() : start(false)) });
   const playPat = h('button', { onclick: () => (play?.only ? stop() : start(true)) });
   const buttons = () => {
-    playSong.textContent = play && !play.only ? '■ 停止' : '▶ 播放全曲';
+    playSong.textContent = play && !play.only ? '■ 停止' : songs() > 1 ? `▶ 播放曲 ${song}` : '▶ 播放全曲';
     playPat.textContent = play?.only ? '■ 停止' : '▶ 只播这段';
   };
+  const length = () => Math.min(64, M()[1]);
+  /** 顺序表第 i 项属于第几首：前面有几个「曲子结束」就往后数几首 */
+  const songAt = (i: number) => M().subarray(2, 2 + i).reduce((n, v) => n + +(v >= SONG_STOP), 1);
+  const songs = () => songAt(Math.max(0, length() - 1));
+  /** 放完这一项之后做什么：接着放 → 循环 → 停止。末项本来就会循环 */
+  const nextEnd = (v: number, last: boolean) => (v & 7) | (v & SONG_STOP ? 0 : v & SONG_LOOP || last ? SONG_STOP : SONG_LOOP);
+  const orderItem = (i: number, len: number) => {
+    const v = M()[2 + i], last = i === len - 1;
+    const [mark, what] = v & SONG_STOP ? ['■', '停止'] : v & SONG_LOOP || last ? ['↻', '回到这首曲子的开头'] : ['›', '接着放下一段'];
+    const head = songs() > 1 && (!i || M()[1 + i] >= SONG_STOP);
+    return [
+      head && h('b', { class: 'song' + (songAt(i) === song ? ' on' : '') }, `曲 ${songAt(i)}`),
+      h('span', { class: 'seg' },
+        h('button', { class: 'seg-no', title: '点击查看，右键换成当前段落', onclick: () => { pat = v & 7; song = songAt(i); draw(); }, oncontextmenu: (e: Event) => { e.preventDefault(); snap(); poke(2 + i, (v & ~7) | pat); draw(); } }, String((v & 7) + 1)),
+        h('button', { class: 'seg-end', title: `放完之后：${what}。点击切换`, 'aria-label': `第 ${i + 1} 项放完之后：${what}`, onclick: () => { snap(); poke(2 + i, nextEnd(v, last)); draw(); } }, mark)),
+    ];
+  };
+  const append = (fresh: boolean) => {
+    const len = length();
+    if (len >= 64) return toast('顺序表最多 64 项');
+    snap();
+    if (fresh && len && M()[1 + len] < SONG_STOP) poke(1 + len, M()[1 + len] | SONG_LOOP);
+    poke(2 + len, pat);
+    poke(1, len + 1);
+    song = songAt(len);
+    draw();
+  };
   const draw = () => {
+    song = Math.min(song, songs());
+    buttons();
     for (let r = 0; r < STEPS; r++) for (let c = 0; c < 4; c++) {
       const n = M()[off(r, c)];
       const el = cells[r][c];
@@ -161,13 +193,13 @@ export function createMusic(): HTMLElement {
     select();
     [...pats.children].forEach((b, i) => b.classList.toggle('on', i === pat));
     [...insBtns.children].forEach((b, i) => b.classList.toggle('on', i === ins));
-    const len = Math.min(64, M()[1]);
-    order.replaceChildren(...Array.from({ length: len }, (_, i) => h('button', { class: 'seg-no', title: '点击查看，右键换成当前段落', onclick: () => { pat = M()[2 + i] & 7; draw(); }, oncontextmenu: (e: Event) => { e.preventDefault(); snap(); poke(2 + i, pat); draw(); } }, String((M()[2 + i] & 7) + 1))),
-      h('button', { title: '把当前段落加到末尾', onclick: () => { if (len >= 64) return; snap(); poke(2 + len, pat); poke(1, len + 1); draw(); } }, '＋ 当前段'),
-      h('button', { title: '去掉最后一段', onclick: () => { if (len < 2) return; snap(); poke(1, len - 1); draw(); } }, '－'));
+    const len = length();
+    order.replaceChildren(...Array.from({ length: len }, (_, i) => orderItem(i, len)).flat().filter((x) => x !== false),
+      h('button', { title: '把当前段落加到末尾', onclick: () => append(false) }, '＋ 当前段'),
+      h('button', { title: '从当前段落开始另一首曲子，例如过关或失败时的短乐句', onclick: () => append(true) }, '＋ 新曲子'),
+      h('button', { title: '去掉最后一段', 'aria-label': '去掉最后一段', onclick: () => { if (len < 2) return; snap(); poke(1, len - 1); draw(); } }, '－'));
     [tempo, octave, ...insNums].forEach((x) => x.sync());
   };
-  buttons();
 
   const el = h('section', { class: 'pane music', tabindex: '-1' },
     h('div', { class: 'row' }, playSong, playPat, tempo.el, undo.buttons(), h('button', { onclick: () => { snap(); for (let i = 0; i < 256; i++) poke(0x100 + pat * 256 + i, 0); draw(); } }, '清空这段')),
@@ -177,9 +209,10 @@ export function createMusic(): HTMLElement {
       h('div', { class: 'mus-right' },
         h('b', null, '乐器'), insBtns, insNums.map((x) => x.el), h('hr'), octave.el, piano,
         h('p', { class: 'hint' }, '先点一格，再点琴键或敲键盘：Z 到 M 是低八度，Q 到 I 是高八度，S D G H J 等是黑键。Delete 清除，句号是停音，空格试听。'),
-        h('p', { class: 'hint' }, '程序里播放：汇编把 1 写入 SONG，豆语用 音乐(1)。程序自己的音效会和同一声道的音乐抢声音，给音效留一个空声道最好。'))));
+        h('p', { class: 'hint' }, '曲目顺序里，点段落旁的小符号切换放完之后做什么：› 接着放，↻ 循环，■ 停止。↻ 或 ■ 之后就是下一首。'),
+        h('p', { class: 'hint' }, '程序里播放第 1 首：汇编把 1 写入 SONG，豆语用 音乐(1)；第 2 首就写 2，0 停止。程序自己的音效会和同一声道的音乐抢声音，给音效留一个空声道最好。'))));
   el.addEventListener('keydown', (e) => { if (!(e.target instanceof HTMLInputElement)) undo.key(e); });
-  app.on('cart', () => { stop(); undo.clear(); pat = row = ch = ins = 0; draw(); });
+  app.on('cart', () => { stop(); undo.clear(); pat = row = ch = ins = 0; song = 1; draw(); });
   app.on('run', () => { if (app.running) stop(); });
   app.on('show', () => { if (!el.offsetParent) stop(); });
   return el;

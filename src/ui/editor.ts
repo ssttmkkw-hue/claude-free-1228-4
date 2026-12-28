@@ -297,7 +297,7 @@ export class CodeEditor {
         lintGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(), highlightActiveLine(), highlightActiveLineGutter(), highlightSelectionMatches(),
         syntaxHighlighting(colors), this.lang.of(languages[app.cart.lang]), autocompletion({ icons: false }), hover, theme,
         EditorState.tabSize.of(4), indentUnit.of(app.cart.lang === 'dou' ? '  ' : '    '),
-        EditorState.phrases.of({ Find: '查找', Replace: '替换', next: '下一个', previous: '上一个', all: '全选', 'match case': '区分大小写', 'by word': '整词', regexp: '正则', replace: '替换', 'replace all': '全部替换', close: '关闭' }),
+        EditorState.phrases.of({ Find: '查找', Replace: '替换', next: '下一个', previous: '上一个', all: '全选', 'match case': '区分大小写', 'by word': '整词', regexp: '正则', replace: '替换', 'replace all': '全部替换', close: '关闭', 'Go to line': '跳到第几行', go: '前往', 'current match': '当前匹配', 'on line': '位于第', 'replaced match on line $': '已替换第 $ 行的一处', 'replaced $ matches': '已替换 $ 处' }),
         EditorView.contentAttributes.of({ 'aria-label': '代码编辑器' }),
         keymap.of([
           { key: 'F9', run: (v) => bpToggle(v, v.state.selection.main.head) },

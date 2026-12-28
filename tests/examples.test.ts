@@ -130,3 +130,28 @@ it('烟花：火星最多时每帧也来得及算完', () => {
   for (let f = 0; f < 600; f++) { m.setInput(f % 8 ? 0 : 16, 0); m.runFrame(); slowest = Math.max(slowest, m.busy); }
   expect(slowest).toBeLessThan(81920);
 });
+
+it('打辣椒：自动瞄准能得分，输光后记录最高分，结束曲只放一遍', () => {
+  const cart = EXAMPLES.find((e) => e.id === 'shooter')!.cart;
+  const r = compileCart(cart);
+  const m = new Machine();
+  m.load(toRom(cart, r.chunks));
+  const at = (n: string) => r.symbols.get(n)!.value;
+  const v = (n: string) => m.mem[at(n)], w = () => v('分数') | (m.mem[at('分数') + 1] << 8);
+  const frame = (pad: number) => { m.setInput(pad, 0); expect(m.runFrame()).toBe('frame'); expect(m.busy).toBeLessThan(81920); };
+  for (let i = 0; i < 100; i++) frame(0); // 倒计时
+  expect(m.mem[0xc640]).toBe(1);
+  for (let f = 0; f < 4000 && w() < 300 && v('命'); f++) {
+    // 追最低的那个辣椒
+    let best = 0, low = -1;
+    for (let k = 0; k < 5; k++) { const y = m.mem[at('椒Y') + k]; if (y < 200 && y > low) { low = y; best = m.mem[at('椒X') + k]; } }
+    frame((low < 0 || Math.abs(v('x') - best) < 2 ? 0 : v('x') > best ? 4 : 8) | 16);
+    expect(v('x')).toBeLessThanOrEqual(120);
+  }
+  expect(w()).toBeGreaterThan(255);
+  for (let f = 0; f < 4000 && v('命'); f++) frame(4);
+  expect(v('命')).toBe(0);
+  for (let f = 0; f < 300; f++) frame(0);
+  expect(m.saveRam()[0] | (m.saveRam()[1] << 8)).toBe(w());
+  expect(m.mem[0xc640]).toBe(0);
+}, 60000);

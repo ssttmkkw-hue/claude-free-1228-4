@@ -72,6 +72,20 @@ await check('撤销与重做', async () => {
   return undone !== drawn && redone === drawn && (await tiles()) === undone;
 });
 
+await check('填充工具：左键上色，右键擦除', async () => {
+  await tab('精灵');
+  const b = await page.locator('.sheet').first().boundingBox();
+  await page.mouse.click(b.x + b.width * (15.5 / 16), b.y + b.height * (15.5 / 16)); // 最后一个图案是空的
+  await page.locator('.sprites').getByRole('button', { name: '填充' }).click();
+  const big = await page.locator('.big-tile').boundingBox();
+  const sum = () => state(() => window.tofu.cart.tiles.slice(255 * 32).reduce((a, v) => a + v, 0));
+  await page.mouse.click(big.x + 50, big.y + 50);
+  const filled = await sum();
+  await page.mouse.click(big.x + 50, big.y + 50, { button: 'right' });
+  const wiped = await sum();
+  if (!filled || wiped) throw new Error(filled + ' → ' + wiped);
+});
+
 await tab('卡带架');
 await shot('03-shelf');
 for (const t of await page.locator('.library .shelf').first().locator('b').allTextContents())
@@ -95,7 +109,7 @@ await check('地图修改实时进入机器', async () => {
 });
 await check('音乐试听与输入', async () => {
   await tab('音乐');
-  await page.getByRole('button', { name: '▶ 播放全曲' }).click();
+  await page.getByRole('button', { name: '▶ 播放曲 1' }).click();
   await page.waitForTimeout(900);
   const lit = await page.locator('.trk-row.lit').count();
   await shot('16-music');
@@ -104,6 +118,26 @@ await check('音乐试听与输入', async () => {
   await page.locator('.trk').focus();
   await page.keyboard.press('z');
   return lit === 1 && state(() => window.tofu.cart.music[0x102] === 60);
+});
+
+await check('多首曲子：标记、新建、试听与停止', async () => {
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('打辣椒', { exact: true }).click();
+  await tab('音乐');
+  const marks = () => page.locator('.seg-end').allTextContents().then((x) => x.join(''));
+  if ((await marks()) !== '›↻■') throw new Error(await marks());
+  await page.locator('.seg-no').nth(2).click();
+  await page.getByRole('button', { name: '▶ 播放曲 2' }).click();
+  await page.waitForTimeout(500);
+  await shot('20-songs');
+  await page.waitForTimeout(3300); // 32 步 × 6 帧 = 3.2 秒，放完自己停下
+  if (await page.locator('.trk-row.lit').count()) throw new Error('放完没有停下');
+  await page.getByRole('button', { name: '＋ 新曲子' }).click();
+  await page.locator('.seg-end').first().click();
+  if ((await marks()) !== '↻↻■↻' || (await page.locator('.order .song').count()) !== 4) throw new Error(await marks());
+  await page.locator('.music').getByRole('button', { name: '撤销' }).click();
+  await page.locator('.music').getByRole('button', { name: '撤销' }).click();
+  return (await marks()) === '›↻■';
 });
 
 await tab('教程');
@@ -302,6 +336,29 @@ await check('备份全部与恢复', async () => {
   await input.setInputFiles(shots + 'backup.tofu');
   await page.waitForTimeout(300);
   return before > 1 && (await n()) === before;
+});
+await check('备份带着游戏存档，恢复时不覆盖已有记录', async () => {
+  const id = await state(() => { const id = Object.keys(localStorage).find((k) => k.startsWith('tofu8:cart:') && !k.endsWith(window.tofu.slot)).slice(11); localStorage.setItem('tofu8:save:' + id, [7, 8, ...new Array(62).fill(0)].join()); return id; });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '备份全部' }).click()]);
+  await d.saveAs(shots + 'backup.tofu');
+  const input = page.locator('input[type=file]').first();
+  const saves = () => state(() => Object.keys(localStorage).filter((k) => k.startsWith('tofu8:save:') && !k.includes('name:')).map((k) => localStorage.getItem(k).slice(0, 4)).filter((v) => v === '7,8,' || v === '9,9,').join('|'));
+  // 卡带还在、记录没了：补回来
+  await page.evaluate((id) => localStorage.removeItem('tofu8:save:' + id), id);
+  await input.setInputFiles(shots + 'backup.tofu');
+  await page.waitForTimeout(300);
+  const filled = await saves();
+  // 已有更新的记录：不动它
+  await page.evaluate((id) => localStorage.setItem('tofu8:save:' + id, '9,9,0'), id);
+  await input.setInputFiles(shots + 'backup.tofu');
+  await page.waitForTimeout(300);
+  const kept = await saves();
+  // 连卡带一起删掉：一并恢复
+  await page.evaluate((id) => { localStorage.removeItem('tofu8:save:' + id); localStorage.removeItem('tofu8:cart:' + id); }, id);
+  await input.setInputFiles(shots + 'backup.tofu');
+  await page.waitForTimeout(300);
+  const back = await saves();
+  if (filled !== '7,8,' || kept !== '9,9,' || back !== '7,8,') throw new Error([filled, kept, back].join(' / '));
 });
 await check('静音会被记住', async () => {
   await page.getByRole('button', { name: '声音', exact: true }).click();

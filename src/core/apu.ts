@@ -22,14 +22,31 @@ export interface ApuState {
   order: number;
   step: number;
   tick: number;
+  /** 当前曲子在顺序表里的起点，循环时回到这里 */
+  first: number;
 }
-export const newApu = (): ApuState => ({ timer: [0, 0, 0, 0], playing: false, order: 0, step: 0, tick: 0 });
+export const newApu = (): ApuState => ({ timer: [0, 0, 0, 0], playing: false, order: 0, step: 0, tick: 0, first: 0 });
+
+/** 顺序表每项的低 3 位是段落编号，高两位说明放完之后做什么；都为 0 则接着放下一项 */
+export const SONG_LOOP = 0x80;
+export const SONG_STOP = 0x40;
+const SONG_END = SONG_LOOP | SONG_STOP;
+const songLength = (mem: Uint8Array) => Math.min(64, mem[MEM.MUSIC + 1]);
+/** 第 n 首曲子（从 1 数）在顺序表里的起点；没有这么多首时放第一首 */
+function songStart(mem: Uint8Array, n: number) {
+  for (let i = 0; i < songLength(mem); i++) {
+    if (n === 1) return i;
+    if (mem[MEM.MUSIC + 2 + i] & SONG_END) n--;
+  }
+  return 0;
+}
 
 /** 写音效寄存器时的副作用 */
 export function apuWrite(mem: Uint8Array, st: ApuState, addr: number, v: number) {
   if (addr === SONG) {
     st.playing = v !== 0;
-    st.order = st.step = st.tick = 0;
+    st.step = st.tick = 0;
+    st.order = st.first = songStart(mem, v);
     if (!v) for (let c = 0; c < CHANNELS; c++) mem[CH + c * 8 + 1] = 0;
     return;
   }
@@ -47,7 +64,7 @@ export function apuWrite(mem: Uint8Array, st: ApuState, addr: number, v: number)
 
 /**
  * 音乐数据格式（起始于 MUSICDATA）：
- *   +0 每步帧数  +1 曲目长度  +2… 顺序表（段编号，最多 64 项）
+ *   +0 每步帧数  +1 曲目长度  +2… 顺序表（段编号，最多 64 项；+0x80 曲子到此为止并循环，+0x40 到此停止）
  *   +0x80 起 4 个乐器，每个 4 字节：音量、衰减、占空比、滑音
  *   +0x100 起 8 段乐谱，每段 32 步 × 4 声道 × 2 字节：音符（0 空，255 停）、乐器编号
  */
@@ -75,7 +92,12 @@ export function apuFrame(mem: Uint8Array, st: ApuState) {
       st.tick = 0;
       if (++st.step >= STEPS) {
         st.step = 0;
-        if (++st.order >= Math.min(64, mem[MEM.MUSIC + 1])) st.order = 0;
+        const end = mem[MEM.MUSIC + 2 + st.order];
+        if (end & SONG_STOP) {
+          st.playing = false;
+          mem[SONG] = 0; // 程序读 SONG 就知道放完了
+          for (let c = 0; c < CHANNELS; c++) if (!mem[CH + c * 8 + 2]) mem[CH + c * 8 + 1] = 0; // 不会自己衰减的长音
+        } else if (end & SONG_LOOP || ++st.order >= songLength(mem)) st.order = st.first;
       }
     }
   }

@@ -696,7 +696,7 @@ export function assemble(source: string): AsmResult {
   }
 
   // —— 第二遍 ——
-  const chunks: Chunk[] = [];
+  const pieces: { addr: number; bytes: number[] }[] = [];
   const owner = new Int32Array(65536);
   let size = 0;
   for (const it of items) {
@@ -709,17 +709,14 @@ export function assemble(source: string): AsmResult {
         owner[it.addr + i] = it.line;
       }
       size += bytes.length;
-      const last = chunks.at(-1);
-      if (last && last.addr + last.data.length === it.addr) {
-        const d = new Uint8Array(last.data.length + bytes.length);
-        d.set(last.data);
-        d.set(bytes, last.data.length);
-        last.data = d;
-      } else if (bytes.length) chunks.push({ addr: it.addr, data: Uint8Array.from(bytes) });
+      const last = pieces.at(-1);
+      if (last && last.addr + last.bytes.length === it.addr) for (const b of bytes) last.bytes.push(b);
+      else if (bytes.length) pieces.push({ addr: it.addr, bytes: [...bytes] });
     } catch (e) {
       report(e, it.line, it.from);
     }
   }
+  const chunks: Chunk[] = pieces.map((p) => ({ addr: p.addr, data: Uint8Array.from(p.bytes) }));
   errors.sort((a, b) => a.line - b.line || a.col - b.col);
   // 同一处的同一条错误只报一次（常量会被求值多次）
   const uniq = errors.filter((e, i) => i === 0 || e.line !== errors[i - 1].line || e.msg !== errors[i - 1].msg);

@@ -13,7 +13,7 @@ import { exportCart, exportGif, exportHtml, exportPng, exportShot, readCarts } f
 import { createMap } from './map';
 import { createMusic } from './music';
 import { createSprites } from './sprites';
-import { currentSlot, getPref, listSlots, loadSlot, newId, saveSlot, setPref } from './store';
+import { currentSlot, getPref, listSlots, loadSave, loadSlot, newId, saveSlot, setPref, storeSave } from './store';
 
 const root = document.getElementById('app')!;
 const packed = (window as unknown as { TOFU_CART?: string }).TOFU_CART;
@@ -48,7 +48,8 @@ async function importFiles(list: File[]) {
   }
   try {
     const carts = (await Promise.all(list.map(readCarts))).flat();
-    if (carts.length === 1) {
+    // 有 save 这一项的来自整架备份，即使只有一张也走下面的恢复
+    if (carts.length === 1 && !('save' in carts[0])) {
       if (!app.open(carts[0], null)) return;
       app.touch(); // 导入后立即收进卡带架
       toast(`已导入「${carts[0].name}」`);
@@ -56,13 +57,20 @@ async function importFiles(list: File[]) {
     }
     // 一次导入多张：直接上架，跳过一模一样的，重复恢复备份也不会堆出副本
     app.flushSave();
-    const have = new Set(listSlots().map((s) => loadSlot(s.id)).filter((c) => c !== null).map(encodeCart));
+    app.flushRam();
+    const have = new Map<string, string>();
+    for (const s of listSlots()) { const c = loadSlot(s.id); if (c) have.set(encodeCart(c), s.id); }
     let added = 0, same = 0;
+    // 已有的游戏记录不覆盖，只补上缺的
+    const restore = (id: string, save?: Uint8Array) => { if (save && !loadSave(id)) storeSave(id, save); };
     for (const c of carts) {
       const text = encodeCart(c);
-      if (have.has(text)) { same++; continue; }
-      if (!saveSlot(newId(), c, false)) throw new Error(`浏览器空间不足，只导入了 ${added} 张`);
-      have.add(text);
+      const old = have.get(text);
+      if (old) { same++; restore(old, c.save); continue; }
+      const id = newId();
+      if (!saveSlot(id, c, false)) throw new Error(`浏览器空间不足，只导入了 ${added} 张`);
+      restore(id, c.save);
+      have.set(text, id);
       added++;
     }
     toast(`已导入 ${added} 张卡带${same ? `，跳过 ${same} 张已有的` : ''}`);

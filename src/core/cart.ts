@@ -1,4 +1,5 @@
 /** 卡带：源代码、图案、地图和音乐的集合，以及它的文件格式。 */
+import { SAVE_SIZE } from './hw';
 import type { Rom, Chunk } from './machine';
 
 export interface Cart {
@@ -46,18 +47,21 @@ const unb64 = (s: unknown, size: number) => {
 const plain = (c: Cart) => ({ format: 'tofu8-cart', version: 1, name: c.name, author: c.author, lang: c.lang, source: c.source, tiles: b64(c.tiles), map: b64(c.map), music: b64(c.music) });
 export const encodeCart = (c: Cart): string => JSON.stringify(plain(c), null, 1);
 
+/** 备份里的卡带：另外带着玩家的存档。从备份读出的卡带总有 save 这一项，没有存档时为 undefined */
+export type Shelved = Cart & { save?: Uint8Array };
 /** 把整个卡带架打包成一个备份文件 */
-export const encodeShelf = (list: Cart[]): string => JSON.stringify({ format: 'tofu8-shelf', version: 1, carts: list.map(plain) }, null, 1);
+export const encodeShelf = (list: Shelved[]): string => JSON.stringify({ format: 'tofu8-shelf', version: 1, carts: list.map((c) => ({ ...plain(c), save: c.save && b64(c.save) })) }, null, 1);
 
 /** 读取单张卡带或整架备份 */
-export function decodeFile(text: string): Cart[] {
+export function decodeFile(text: string): Shelved[] {
   const j = parse(text);
   if (j.format !== 'tofu8-shelf') return [toCart(j)];
   if (typeof j.version !== 'number' || j.version > 1) throw new Error('这个备份来自更新版本的豆腐机，当前版本读不了');
   if (!Array.isArray(j.carts) || !j.carts.length) throw new Error('备份文件里没有卡带');
   return j.carts.map((c, i) => {
     try {
-      return toCart(c);
+      const { save } = (c ?? {}) as { save?: unknown };
+      return { ...toCart(c), save: typeof save === 'string' ? unb64(save, SAVE_SIZE) : undefined };
     } catch (e) {
       throw new Error(`备份中的第 ${i + 1} 张卡带有问题：${(e as Error).message}`);
     }
