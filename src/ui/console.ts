@@ -14,16 +14,36 @@ export function createConsole(player = false): { el: HTMLElement; focus(): void;
 
   // 键盘与触屏各记各的，合并后写入手柄
   let keys = 0;
+  let stick = 0;
   const touch = new Map<number, number>();
   const held: { code: string; ch: number }[] = [];
   const buttons = new Map<number, HTMLElement>();
   const sync = () => {
-    let p = keys;
+    let p = keys | stick;
     touch.forEach((b) => (p |= b));
     app.pad = p;
     app.key = held.at(-1)?.ch ?? 0;
     buttons.forEach((el, b) => el.classList.toggle('down', (p & b) !== 0));
   };
+  // 实体手柄：每帧查询一次，标准布局
+  app.on('frame', () => {
+    if (!app.running || !navigator.getGamepads) return;
+    let s = 0;
+    for (const g of navigator.getGamepads()) {
+      if (!g?.connected) continue;
+      const b = (i: number) => g.buttons[i]?.pressed;
+      const [ax = 0, ay = 0] = g.axes;
+      if (b(12) || ay < -0.5) s |= 1;
+      if (b(13) || ay > 0.5) s |= 2;
+      if (b(14) || ax < -0.5) s |= 4;
+      if (b(15) || ax > 0.5) s |= 8;
+      if (b(0) || b(3)) s |= 16;
+      if (b(1) || b(2)) s |= 32;
+      if (b(9)) s |= 64;
+      if (b(8)) s |= 128;
+    }
+    if (s !== stick) { stick = s; sync(); }
+  });
   cv.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab' || /^F\d/.test(e.key)) return;
     e.preventDefault();

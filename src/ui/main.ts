@@ -2,6 +2,7 @@ import './style.css';
 import { EXAMPLES } from '../content/examples';
 import { decodeCart, type Cart } from '../core/cart';
 import { app } from './app';
+import { createChip8 } from './chip8';
 import { createConsole } from './console';
 import { createDebugger } from './debugger';
 import { h, toast } from './dom';
@@ -120,6 +121,7 @@ const panes: Record<string, { title: string; el: HTMLElement }> = {
   learn: { title: '教程', el: createTutorial((c) => { app.open(c, null); app.run(); con.focus(); }) },
   shelf: { title: '卡带架', el: createLibrary(openCart, () => file.click()) },
   heat: { title: '热力图', el: createHeat((n) => { show('code'); editor.goto(n); }) },
+  chip8: { title: 'CHIP-8', el: createChip8() },
   manual: { title: '手册', el: createManual() },
 };
 let tab = '';

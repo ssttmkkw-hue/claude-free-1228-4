@@ -110,6 +110,15 @@ for (let i = 0; i < lessons; i++)
     return state(() => window.tofu.build.ok && !window.tofu.machine.cpu.fault);
   });
 await shot('04-learn');
+await check('CHIP-8 运行', async () => {
+  await tab('CHIP-8');
+  await page.getByRole('button', { name: '接球' }).click();
+  await page.waitForTimeout(600);
+  const a = await page.locator('.c8 .heat-info').textContent();
+  await page.waitForTimeout(200);
+  await shot('17-chip8');
+  return a !== (await page.locator('.c8 .heat-info').textContent());
+});
 await tab('手册');
 await shot('05-manual');
 
