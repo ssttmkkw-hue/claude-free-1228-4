@@ -74,3 +74,24 @@ describe('画面内容', () => {
     expect(row()).toBeLessThan(3);
   });
 });
+
+it('贪吃蛇：吃到豆子会加分，撞墙后显示结束', () => {
+  const cart = EXAMPLES.find((e) => e.id === 'snake')!.cart;
+  const r = compileCart(cart);
+  const m = new Machine();
+  m.load(toRom(cart, r.chunks));
+  const v = (n: string) => m.mem[r.symbols.get(n)!.value];
+  const press = (k: number) => { m.setInput(k, 0); m.runFrame(); m.setInput(0, 0); };
+  m.runFrame(); m.runFrame();
+  // 简单的自动驾驶：先对齐一个方向，再对齐另一个
+  for (let f = 0; f < 4000 && v('分数') < 3; f++) {
+    const x = m.mem[r.symbols.get('蛇X')!.value + v('头')], y = m.mem[r.symbols.get('蛇Y')!.value + v('头')], d = v('方向');
+    const want = x !== v('豆X') ? (x < v('豆X') ? 8 : 4) : y < v('豆Y') ? 2 : 1;
+    const opposite: Record<number, number> = { 1: 2, 2: 1, 4: 8, 8: 4 };
+    press(want === opposite[d] ? (d & 3 ? (x > 7 ? 4 : 8) : y > 7 ? 1 : 2) : want);
+    m.runFrame();
+  }
+  expect(v('分数')).toBeGreaterThanOrEqual(3);
+  for (let f = 0; f < 400; f++) { m.setInput(0, 0); m.runFrame(); }
+  expect(getPixel(m.mem, 24, 50)).toBe(1); // 结束框的边
+});

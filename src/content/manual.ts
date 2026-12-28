@@ -2,6 +2,7 @@
 import { ALIASES, BY_MN, MN_INFO, MNEMONICS, formText } from '../core/isa';
 import { CYCLES_PER_FRAME, HW, PALETTE_HEX, PALETTE_NAMES } from '../core/hw';
 import { hex } from '../core/cpu';
+import { DOU_BUILTINS, DOU_CONSTS, DOU_KEYWORDS } from '../core/dou';
 
 const H4 = (n: number) => '0x' + hex(n, 4);
 
@@ -133,6 +134,49 @@ ${hwTable(['声道偏移'], (v) => '+' + v)}
 把处理程序地址写入 \`IRQVEC\`（两字节），在 \`IRQEN\` 中选择来源，再执行 \`EI\`。处理程序须自行保存用到的寄存器，并以 \`RTI\` 结束。行中断发生在该行绘制之前，所以在处理程序中修改调色板或滚动，会从这一行起生效。\`WAIT\` 期间的行中断不会让主循环提前醒来。
 
 ${hwTable(['中断'])}
+
+## 豆语
+
+豆语是编译到 TOFU-8 汇编的小语言，关键字是中文，每行一条语句（同一行可用分号隔开）。编辑器下方的「对照汇编」会显示翻译结果。
+
+\`\`\`
+常量 速度 = 2
+变量 x = 60
+数组 星[8]
+数据 表 = 3, 5, 8
+
+函数 夹住(n, 最大) {
+  如果 n > 最大 { 返回 最大 }
+  返回 n
+}
+
+循环 {
+  等待
+  如果 按住(右) { x = 夹住(x + 速度, 120) }
+  清屏(0)
+  方块(x, 60, 8, 8, 7)
+}
+\`\`\`
+
+- 所有数都是 0–255 的字节，运算结果超出会绕回。比较按无符号进行。
+- 运算符：\`+ - * / %\`、\`& | ^ ~ << >>\`、\`== != < > <= >=\`、\`且 或 非\`（也可写 \`&& || !\`）；赋值可用 \`+=\` 等。
+- 变量静态分配，因此**不支持递归**，编译器会检查并报错。
+- 汇编中的硬件名字可以直接用，例如 \`内存[PALETTE + i] = 0\`。
+- 注释用 \`//\` 或 \`#\`。
+
+### 关键字
+
+| 关键字 | 说明 |
+|---|---|
+${Object.entries(DOU_KEYWORDS).map(([k, d]) => `| \`${k}\` | ${d} |`).join('\n')}
+
+### 内置函数
+
+| 写法 | 说明 |
+|---|---|
+${Object.entries(DOU_BUILTINS).map(([k, b]) => `| \`${k}(${b.args.join(', ')})\` | ${b.doc}${b.value ? '（有返回值）' : ''} |`).join('\n')}
+
+内置常量：${Object.entries(DOU_CONSTS).map(([k, v]) => `\`${k}\`=${v}`).join('，')}。
 
 ## 可复现性
 

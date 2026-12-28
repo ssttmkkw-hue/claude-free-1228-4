@@ -182,7 +182,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .prose td:first-child code { white-space: nowrap; }
 .scroll { overflow-x: auto; }
 .kicker { color: var(--ink-2); margin: 0; font-size: 13px; }
-.steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 14px 24px 6px; }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 14px 24px 6px; }
 .steps button { width: 32px; height: 32px; padding: 0; border-radius: 6px; font-family: var(--serif); font-weight: 700; }
 .steps .done:not(.on) { background: #dfe9d0; border-color: #a9c48c; }
 .lesson-nav { margin-top: 28px; }
@@ -286,3 +286,20 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 /* 播放器 */
 .player #app { max-width: 440px; margin: 0 auto; padding: 18px 14px; height: auto; }
 .player-title { font: 700 22px var(--serif); text-align: center; margin: 0 0 14px; }
+
+/* 豆语对照 */
+.code-split { flex: 1; min-height: 0; display: flex; }
+.code-split .editor-box { min-width: 0; }
+.code-foot { display: flex; flex: none; background: var(--paper-2); border-top: 1px solid var(--line); align-items: center; }
+.code-foot .status { border: none; flex: 1; background: none; }
+.asm-toggle { margin: 3px 8px; padding: 1px 9px; font-size: 12.5px; }
+.asm-view { flex: 0 0 38%; overflow: auto; background: var(--paper-2); border-left: 1px solid var(--line-2); font: 12px/1.6 var(--mono); padding: 6px 0 40px; position: relative; }
+.asm-view div { white-space: pre; padding: 0 10px; min-width: max-content; }
+.asm-view div[data-line] { cursor: pointer; }
+.asm-view .c { color: #8d7f70; }
+.asm-view .l { color: #6b3f8f; }
+.asm-view .on { background: #fbe08a; }
+.asm-view .hint { white-space: normal; font-family: var(--sans); padding: 0 10px; }
+.split .code-split { flex-direction: column; }
+.split .asm-view { flex-basis: 36%; border-left: none; border-top: 1px solid var(--line-2); }
+.cart-card em { font-style: normal; font-size: 11.5px; color: #fff; background: #7b4fa0; border-radius: 4px; padding: 0 7px; justify-self: start; margin-top: 6px; }

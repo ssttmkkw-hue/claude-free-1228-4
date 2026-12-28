@@ -39,9 +39,9 @@ export function createLibrary(open: (c: Cart, slot: string | null, run: boolean)
   const el = h('section', { class: 'pane library' },
     h('h2', null, '示例卡带'),
     h('p', { class: 'hint' }, '随便改，原版不会变：第一次修改时会自动另存到「我的卡带」。'),
-    h('div', { class: 'shelf' }, EXAMPLES.map((e) => h('button', { class: 'cart-card', onclick: () => open(e.cart, null, true) }, h('b', null, e.title), h('span', null, e.blurb)))),
+    h('div', { class: 'shelf' }, EXAMPLES.map((e) => h('button', { class: 'cart-card', onclick: () => open(e.cart, null, true) }, h('b', null, e.title), h('span', null, e.blurb), e.cart.lang === 'dou' && h('em', null, '豆语')))),
     h('h2', null, '我的卡带'),
-    h('div', { class: 'row' }, h('button', { onclick: () => open(newCart({ source: BLANK }), null, false) }, '新建空白卡带'), h('button', { onclick: pickFile }, '从文件导入')),
+    h('div', { class: 'row' }, h('button', { onclick: () => open(newCart({ source: BLANK }), null, false) }, '新建汇编卡带'), h('button', { onclick: () => open(newCart({ source: BLANK_DOU, lang: 'dou' }), null, false) }, '新建豆语卡带'), h('button', { onclick: pickFile }, '从文件导入')),
     mine);
   const refresh = () => {
     const slots = listSlots();
@@ -70,6 +70,22 @@ const BLANK = `; 新的卡带。按 Ctrl+回车 运行。
     WAIT
     ; 在这里写点什么
     JMP 主循环
+`;
+
+const BLANK_DOU = `// 新的豆语卡带。按 Ctrl+回车 运行。
+
+变量 x = 60, y = 60
+
+循环 {
+  等待
+  如果 按住(左) { x -= 1 }
+  如果 按住(右) { x += 1 }
+  如果 按住(上) { y -= 1 }
+  如果 按住(下) { y += 1 }
+
+  清屏(11)
+  方块(x, y, 8, 8, 1)
+}
 `;
 
 export function createManual(): HTMLElement {

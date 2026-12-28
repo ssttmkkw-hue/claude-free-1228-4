@@ -161,6 +161,21 @@ class App {
     this.machine.stepInstruction();
     this.after();
   }
+  /** 豆语：执行到下一行源代码 */
+  stepLine() {
+    if (!this.started && !this.boot()) return;
+    if (this.running) this.stop();
+    const m = this.machine;
+    const line = () => this.loaded.addrLine.get(m.cpu.pc);
+    const from = line();
+    for (let i = 0; i < 1e6; i++) {
+      this.feedInput();
+      m.stepInstruction();
+      const l = line();
+      if (m.cpu.halted || (l !== undefined && (l !== from || m.cpu.pc === this.loaded.lineAddr.get(l)))) break;
+    }
+    this.after();
+  }
   /** 越过子程序调用 */
   stepOver() {
     if (!this.started) return this.step();

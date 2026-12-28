@@ -10,7 +10,7 @@ import { createHeat } from './heat';
 import { createLibrary, createManual, createTutorial } from './panes';
 import { exportCart, exportHtml, exportPng, exportShot, readCartFile } from './share';
 import { createSprites } from './sprites';
-import { currentSlot, loadSlot, setPref } from './store';
+import { currentSlot, getPref, loadSlot, setPref } from './store';
 
 const root = document.getElementById('app')!;
 const packed = (window as unknown as { TOFU_CART?: string }).TOFU_CART;
@@ -64,11 +64,12 @@ const exportMenu = h('details', { class: 'menu' }, h('summary', null, '导出'),
   ['画面截图', '512×512 PNG', () => exportShot()],
 ] as const).map(([t, d, f]) => h('button', { onclick: () => { exportMenu.open = false; void f(); } }, h('b', null, t), h('span', null, d)))));
 addEventListener('pointerdown', (e) => { if (!exportMenu.contains(e.target as Node)) exportMenu.open = false; });
+const step = () => (app.cart.lang === 'dou' ? app.stepLine() : app.step());
 const header = h('header', null,
   h('div', { class: 'logo' }, h('span', { class: 'cube', 'aria-hidden': 'true' }), h('div', null, h('b', null, '豆腐机'), h('small', null, 'TOFU-8'))),
   name,
   h('div', { class: 'group' }, runBtn, pauseBtn,
-    h('button', { title: 'F10：执行一条指令，进入子程序', onclick: () => app.step() }, '单步'),
+    h('button', { title: 'F10：汇编执行一条指令，豆语执行一行', onclick: () => step() }, '单步'),
     h('button', { title: 'F11 或 Shift+F10：把整个 CALL 当作一步', onclick: () => app.stepOver() }, '越过'),
     h('button', { title: '运行到下一帧', onclick: () => app.stepFrame() }, '下一帧')),
   h('div', { class: 'group end' }, mute, h('button', { onclick: () => file.click() }, '导入'), exportMenu, file));
@@ -76,8 +77,37 @@ const header = h('header', null,
 // —— 工作区标签页 ——
 const editorBox = h('div', { class: 'editor-box' });
 const status = h('button', { class: 'status', onclick: () => { const e = app.build.errors[0]; if (e) editor.goto(e.line, e.col); } });
-const codePane = h('section', { class: 'pane code' }, editorBox, status);
+const asmView = h('div', { class: 'asm-view', hidden: true, 'aria-label': '编译得到的汇编' });
+const asmBtn = h('button', { class: 'asm-toggle', 'aria-pressed': 'false', onclick: () => { asmView.hidden = !asmView.hidden; setPref('asm', asmView.hidden ? '0' : '1'); drawAsm(); } }, '对照汇编');
+const codePane = h('section', { class: 'pane code' }, h('div', { class: 'code-split' }, editorBox, asmView), h('div', { class: 'code-foot' }, status, asmBtn));
 const editor = new CodeEditor(editorBox);
+let asmRows: HTMLElement[] = [];
+const drawAsm = () => {
+  const dou = app.cart.lang === 'dou';
+  asmBtn.hidden = !dou;
+  if (!dou) asmView.hidden = true;
+  asmBtn.setAttribute('aria-pressed', String(!asmView.hidden));
+  asmBtn.classList.toggle('on', !asmView.hidden);
+  if (asmView.hidden || !app.build.asmMap) return;
+  if (!app.build.ok) return asmView.replaceChildren(h('p', { class: 'hint' }, '代码有错误，修好后这里会显示对应的汇编。'));
+  asmRows = app.build.asm.split('\n').map((l, i) => {
+    const from = app.build.asmMap![i + 1] || +(/^; (\d+)│/.exec(l)?.[1] ?? 0);
+    return h('div', { class: l.startsWith(';') || l.includes('; ——') ? 'c' : /^\S+:$/.test(l) ? 'l' : '', 'data-line': from ? String(from) : null, onclick: () => from && editor.goto(from) }, l || ' ');
+  });
+  asmView.replaceChildren(...asmRows);
+  markAsm(editor.view.state.doc.lineAt(editor.view.state.selection.main.head).number);
+};
+const markAsm = (line: number) => {
+  if (asmView.hidden) return;
+  let first: HTMLElement | null = null;
+  for (const r of asmRows) {
+    const on = r.dataset.line === String(line);
+    r.classList.toggle('on', on);
+    if (on) first ??= r;
+  }
+  if (first) asmView.scrollTop = first.offsetTop - asmView.clientHeight / 3;
+};
+editor.onLine = markAsm;
 const goto = (n: number) => { show(tab === 'learn' ? 'learn' : 'code'); editor.goto(n); };
 
 const panes: Record<string, { title: string; el: HTMLElement }> = {
@@ -106,11 +136,13 @@ root.append(header, h('main', null,
   createDebugger(goto)));
 
 // —— 状态同步 ——
-app.on('cart', () => { name.value = app.cart.name; });
+app.on('cart', () => { name.value = app.cart.name; asmView.hidden = app.cart.lang !== 'dou' || getPref('asm', '1') !== '1'; });
 app.on('build', () => {
   const b = app.build;
+  drawAsm();
+  status.title = b.ok ? '' : '跳到出错的位置';
   status.className = 'status ' + (b.ok ? 'ok' : 'bad');
-  status.textContent = b.ok ? `没有错误　机器码 ${b.size} 字节　标签 ${[...b.symbols.values()].filter((s) => s.kind === 'label').length} 个` : `第 ${b.errors[0].line} 行：${b.errors[0].msg}${b.errors.length > 1 ? `（共 ${b.errors.length} 处错误）` : ''}`;
+  status.textContent = b.ok ? `没有错误　机器码 ${b.size} 字节${app.cart.lang === 'dou' ? '　豆语' : ''}` : `第 ${b.errors[0].line} 行：${b.errors[0].msg}${b.errors.length > 1 ? `（共 ${b.errors.length} 处错误）` : ''}`;
 });
 app.on('run', () => { pauseBtn.textContent = app.running ? '暂停' : '继续'; });
 
@@ -121,7 +153,7 @@ addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 's') { app.flushSave(); toast('已保存在浏览器里（平时也会自动保存）'); }
   else if (e.key === 'F8') app.toggle();
   else if ((e.key === 'F10' && e.shiftKey) || e.key === 'F11') app.stepOver();
-  else if (e.key === 'F10') app.step();
+  else if (e.key === 'F10') step();
   else return;
   e.preventDefault();
   e.stopPropagation();
@@ -134,7 +166,7 @@ addEventListener('pointerdown', () => { if (app.running) void app.speaker.start(
 
 const id = currentSlot();
 const saved = id ? loadSlot(id) : null;
-show(localStorageTab());
+show(getPref('tab', 'code'));
 if (saved) app.open(saved, id);
 else {
   app.open(EXAMPLES[2].cart, null);
@@ -142,9 +174,6 @@ else {
 }
 requestAnimationFrame(app.loop);
 
-function localStorageTab() {
-  try { return localStorage.getItem('tofu8:pref:tab') ?? 'code'; } catch { return 'code'; }
-}
 // 供自动化检查使用
 Object.assign(window, { tofu: app, tofuEditor: editor });
 }

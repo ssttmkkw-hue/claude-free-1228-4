@@ -1,7 +1,7 @@
 /** 代码编辑器：CodeMirror 6 + 自定义高亮、悬停说明、补全、断点栏 */
 import { EditorState, Compartment, RangeSet, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
-import { HighlightStyle, StreamLanguage, bracketMatching, indentOnInput, syntaxHighlighting, type StreamParser } from '@codemirror/language';
+import { HighlightStyle, StreamLanguage, indentService, indentUnit, bracketMatching, indentOnInput, syntaxHighlighting, type StreamParser } from '@codemirror/language';
 import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from '@codemirror/commands';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionSource } from '@codemirror/autocomplete';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
@@ -10,6 +10,7 @@ import { tags as t } from '@lezer/highlight';
 import { ALIASES, BY_MN, MN_INFO, MNEMONICS, formText } from '../core/isa';
 import { HW, HW_BY_NAME } from '../core/hw';
 import { hex } from '../core/cpu';
+import { DOU_BUILTINS, DOU_CONSTS, DOU_KEYWORDS } from '../core/dou';
 import { app } from './app';
 import { h } from './dom';
 
@@ -40,6 +41,38 @@ const asmParser: StreamParser<object> = {
   languageData: { commentTokens: { line: ';' } },
   tokenTable: { standard: t.standard(t.variableName) },
 };
+
+const douParser: StreamParser<object> = {
+  startState: () => ({}),
+  token(s) {
+    if (s.eatSpace()) return null;
+    if (s.match('//') || s.peek() === '#') { s.skipToEnd(); return 'comment'; }
+    if (s.match(/^["“][^"”]*["”]?/)) return 'string';
+    if (s.match(/^(0x[\da-f]+|0b[01]+|\d+)/i)) return 'number';
+    const m = s.match(/^[\p{L}_][\p{L}\p{N}_]*/u) as RegExpMatchArray | null;
+    if (m) {
+      const w = m[0];
+      if (Object.hasOwn(DOU_KEYWORDS, w)) return 'keyword';
+      if (Object.hasOwn(DOU_BUILTINS, w) || w === '内存') return 'standard';
+      if (Object.hasOwn(DOU_CONSTS, w) || HW_BY_NAME.has(w)) return 'atom';
+      if (s.match(/^\s*[(（]/, false)) return 'labelName';
+      return 'variableName';
+    }
+    s.next();
+    return null;
+  },
+  languageData: { commentTokens: { line: '//' }, indentOnInput: /^\s*[}｝]$/ },
+  tokenTable: { standard: t.standard(t.variableName) },
+};
+
+/** 花括号缩进：参考上一行 */
+const braceIndent = indentService.of((cx, pos) => {
+  const { text } = cx.lineAt(pos);
+  const line = cx.state.doc.lineAt(pos);
+  if (!line.from && cx.simulatedBreak === null) return 0;
+  const prev = cx.simulatedBreak === null ? cx.state.doc.lineAt(line.from - 1).text : line.text.slice(0, cx.simulatedBreak - line.from);
+  return Math.max(0, /^\s*/.exec(prev)![0].length + (/[{｛]\s*(\/\/.*)?$/.test(prev) ? 2 : 0) - (/^\s*[}｝]/.test(text) ? 2 : 0));
+});
 
 const colors = HighlightStyle.define([
   { tag: t.comment, color: '#8d7f70', fontStyle: 'normal' },
@@ -164,17 +197,44 @@ const asmComplete: CompletionSource = (c) => {
   };
 };
 
-/** 各语言的编辑支持；豆语模块会在此登记 */
+function explainDou(w: string): HTMLElement | null {
+  const tip = (title: string, kind: string, doc: string) => h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, title), ' ' + kind), h('p', null, doc));
+  if (Object.hasOwn(DOU_KEYWORDS, w)) return tip(w, '关键字', DOU_KEYWORDS[w]);
+  if (Object.hasOwn(DOU_BUILTINS, w)) return tip(`${w}(${DOU_BUILTINS[w].args.join(', ')})`, '内置函数', DOU_BUILTINS[w].doc);
+  if (w === '内存') return tip('内存[地址]', '直接读写内存', '地址写成「常量 + 变化部分」，变化部分不超过 255。例如：内存[PALETTE + i] = 0');
+  if (Object.hasOwn(DOU_CONSTS, w)) return tip(w, '内置常量', `值：${DOU_CONSTS[w]}`);
+  return explainWord(w);
+}
+const douComplete: CompletionSource = (c) => {
+  const w = c.matchBefore(/[\p{L}_][\p{L}\p{N}_]*/u);
+  if (!w || (w.from === w.to && !c.explicit)) return null;
+  const own = new Set(c.state.doc.toString().match(/[\p{L}_][\p{L}\p{N}_]*/gu));
+  own.delete(w.text);
+  const skip = (n: string) => n in DOU_KEYWORDS || n in DOU_BUILTINS || n in DOU_CONSTS;
+  return {
+    from: w.from,
+    options: [
+      ...Object.keys(DOU_KEYWORDS).map((k) => ({ label: k, type: 'keyword', info: () => explainDou(k) })),
+      ...Object.entries(DOU_BUILTINS).map(([k, b]) => ({ label: k, apply: k + '(', detail: `(${b.args.join(', ')})`, type: 'function', info: () => explainDou(k) })),
+      ...Object.keys(DOU_CONSTS).map((k) => ({ label: k, type: 'constant' })),
+      ...[...own].filter((n) => !skip(n)).map((n) => ({ label: n, type: 'variable', boost: 1 })),
+    ],
+  };
+};
+
+/** 各语言的编辑支持 */
 export const languages: Record<'asm' | 'dou', Extension> = {
   asm: [StreamLanguage.define(asmParser), EditorState.languageData.of(() => [{ autocomplete: asmComplete }])],
-  dou: [],
+  dou: [StreamLanguage.define(douParser), braceIndent, EditorState.languageData.of(() => [{ autocomplete: douComplete }])],
 };
-export const explainers: Record<'asm' | 'dou', (w: string) => HTMLElement | null> = { asm: explainWord, dou: () => null };
+export const explainers: Record<'asm' | 'dou', (w: string) => HTMLElement | null> = { asm: explainWord, dou: explainDou };
 
 export class CodeEditor {
   view: EditorView;
   private lang = new Compartment();
   private silent = false;
+  /** 光标换行时通知（豆语对照用） */
+  onLine: (line: number) => void = () => {};
 
   constructor(parent: HTMLElement) {
     this.view = new EditorView({ parent, state: this.makeState('') });
@@ -212,7 +272,7 @@ export class CodeEditor {
         lineNumbers({ domEventHandlers: { mousedown: (v, l) => bpToggle(v, l.from) } }),
         lintGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(), highlightActiveLine(), highlightActiveLineGutter(), highlightSelectionMatches(),
         syntaxHighlighting(colors), this.lang.of(languages[app.cart.lang]), autocompletion({ icons: false }), hover, theme,
-        EditorState.tabSize.of(4),
+        EditorState.tabSize.of(4), indentUnit.of(app.cart.lang === 'dou' ? '  ' : '    '),
         EditorState.phrases.of({ Find: '查找', Replace: '替换', next: '下一个', previous: '上一个', all: '全选', 'match case': '区分大小写', 'by word': '整词', regexp: '正则', replace: '替换', 'replace all': '全部替换', close: '关闭' }),
         EditorView.contentAttributes.of({ 'aria-label': '代码编辑器' }),
         keymap.of([
@@ -221,6 +281,7 @@ export class CodeEditor {
           ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
         ]),
         EditorView.updateListener.of((u) => {
+          if (u.selectionSet || u.docChanged) this.onLine(u.state.doc.lineAt(u.state.selection.main.head).number);
           if (!u.docChanged || this.silent) return;
           app.cart.source = u.state.doc.toString();
           app.touch(true);

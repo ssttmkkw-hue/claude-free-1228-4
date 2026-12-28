@@ -90,7 +90,8 @@ await shot('04-learn');
 await tab('手册');
 await shot('05-manual');
 
-await tab('代码');
+await tab('卡带架');
+await page.getByRole('button', { name: '新建汇编卡带' }).click();
 await check('错误提示定位到行', async () => {
   await code('NOP\nMVO R0, 1\n');
   await page.waitForTimeout(400);
@@ -143,6 +144,33 @@ await check('时间倒流：回到过去再重演，画面一致', async () => {
   await page.waitForTimeout(200);
   return ok && state(() => window.tofu.running);
 });
+await check('豆语：对照汇编与按行单步', async () => {
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('贪吃蛇', { exact: true }).click();
+  await page.waitForTimeout(300);
+  await page.locator('.cm-line').filter({ hasText: '头 = 2' }).click();
+  await page.waitForTimeout(200);
+  const n = await page.locator('.asm-view .on').count();
+  await shot('14-dou');
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const line = () => state(() => window.tofu.loaded.addrLine.get(window.tofu.machine.cpu.pc));
+  const a = await line();
+  await page.keyboard.press('F10');
+  const b = await line();
+  if (a === b) throw new Error('单步没有前进');
+  return n >= 2;
+});
+await check('豆语自动缩进', async () => {
+  await code('');
+  await page.locator('.cm-content').click();
+  await page.keyboard.type('循环 {');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('等待');
+  const t = await state(() => window.tofu.cart.source);
+  if (t !== '循环 {\n  等待\n}') throw new Error(JSON.stringify(t));
+});
+await tab('卡带架');
+await page.locator('.library .shelf').first().getByText('星空', { exact: true }).click();
 await check('热力图', async () => {
   await tab('热力图');
   await page.waitForTimeout(1500);
