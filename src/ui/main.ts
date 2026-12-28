@@ -1,16 +1,34 @@
 import './style.css';
 import { EXAMPLES } from '../content/examples';
-import type { Cart } from '../core/cart';
+import { decodeCart, type Cart } from '../core/cart';
 import { app } from './app';
 import { createConsole } from './console';
 import { createDebugger } from './debugger';
 import { h, toast } from './dom';
 import { CodeEditor } from './editor';
-import { createLibrary, createManual, createTutorial, exportCart, readCartFile } from './panes';
+import { createHeat } from './heat';
+import { createLibrary, createManual, createTutorial } from './panes';
+import { exportCart, exportHtml, exportPng, exportShot, readCartFile } from './share';
 import { createSprites } from './sprites';
 import { currentSlot, loadSlot, setPref } from './store';
 
 const root = document.getElementById('app')!;
+const packed = (window as unknown as { TOFU_CART?: string }).TOFU_CART;
+if (packed) startPlayer(packed);
+else startStudio();
+
+/** 单文件网页里的播放器：只有主机，没有开发工具 */
+function startPlayer(text: string) {
+  const con = createConsole(true);
+  const cart = decodeCart(text);
+  root.append(h('h1', { class: 'player-title' }, cart.name), con.el, h('p', { class: 'hint keys' }, '点一下屏幕后：方向键移动，Z / X 是 A / B，回车开始'));
+  app.open(cart, null);
+  requestAnimationFrame(app.loop);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) app.speaker.silence(); });
+  Object.assign(window, { tofu: app });
+}
+
+function startStudio() {
 const con = createConsole();
 
 // —— 打开与导入 ——
@@ -39,6 +57,13 @@ const name = h('input', { class: 'cart-name', 'aria-label': '卡带名字', maxl
 const runBtn = h('button', { class: 'primary', title: 'Ctrl+回车', onclick: () => { app.run(); if (app.running) con.focus(); } }, '▶ 运行');
 const pauseBtn = h('button', { title: 'F8', onclick: () => app.toggle() }, '暂停');
 const mute = h('button', { 'aria-pressed': 'false', onclick: () => { app.speaker.setMuted(!app.speaker.muted); mute.textContent = app.speaker.muted ? '已静音' : '声音'; mute.setAttribute('aria-pressed', String(app.speaker.muted)); } }, '声音');
+const exportMenu = h('details', { class: 'menu' }, h('summary', null, '导出'), h('div', null, ([
+  ['卡带文件', '.tofu，可再次编辑', () => exportCart(app.cart)],
+  ['图片卡带', 'PNG 封面里藏着整个程序', () => exportPng(app.cart).catch((e: Error) => toast('导出失败：' + e.message, true))],
+  ['单文件网页', '发给朋友，双击就能玩', () => exportHtml(app.cart)],
+  ['画面截图', '512×512 PNG', () => exportShot()],
+] as const).map(([t, d, f]) => h('button', { onclick: () => { exportMenu.open = false; void f(); } }, h('b', null, t), h('span', null, d)))));
+addEventListener('pointerdown', (e) => { if (!exportMenu.contains(e.target as Node)) exportMenu.open = false; });
 const header = h('header', null,
   h('div', { class: 'logo' }, h('span', { class: 'cube', 'aria-hidden': 'true' }), h('div', null, h('b', null, '豆腐机'), h('small', null, 'TOFU-8'))),
   name,
@@ -46,7 +71,7 @@ const header = h('header', null,
     h('button', { title: 'F10：执行一条指令，进入子程序', onclick: () => app.step() }, '单步'),
     h('button', { title: 'F11 或 Shift+F10：把整个 CALL 当作一步', onclick: () => app.stepOver() }, '越过'),
     h('button', { title: '运行到下一帧', onclick: () => app.stepFrame() }, '下一帧')),
-  h('div', { class: 'group end' }, mute, h('button', { onclick: () => file.click() }, '导入'), h('button', { onclick: () => exportCart(app.cart) }, '导出'), file));
+  h('div', { class: 'group end' }, mute, h('button', { onclick: () => file.click() }, '导入'), exportMenu, file));
 
 // —— 工作区标签页 ——
 const editorBox = h('div', { class: 'editor-box' });
@@ -60,6 +85,7 @@ const panes: Record<string, { title: string; el: HTMLElement }> = {
   sprite: { title: '精灵', el: createSprites() },
   learn: { title: '教程', el: createTutorial((c) => { app.open(c, null); app.run(); con.focus(); }) },
   shelf: { title: '卡带架', el: createLibrary(openCart, () => file.click()) },
+  heat: { title: '热力图', el: createHeat((n) => { show('code'); editor.goto(n); }) },
   manual: { title: '手册', el: createManual() },
 };
 let tab = '';
@@ -121,3 +147,4 @@ function localStorageTab() {
 }
 // 供自动化检查使用
 Object.assign(window, { tofu: app, tofuEditor: editor });
+}

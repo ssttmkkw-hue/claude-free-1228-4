@@ -1,10 +1,11 @@
 /** 主机外壳：屏幕、手柄按钮、键盘与触摸输入 */
 import { app } from './app';
 import { h } from './dom';
+import { getPref, setPref } from './store';
 
 const KEYS: Record<string, number> = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8, KeyZ: 16, KeyX: 32, Enter: 64, ShiftLeft: 128, ShiftRight: 128 };
 
-export function createConsole(): { el: HTMLElement; focus(): void; screen: HTMLCanvasElement } {
+export function createConsole(player = false): { el: HTMLElement; focus(): void; screen: HTMLCanvasElement } {
   const cv = h('canvas', { width: 128, height: 128, tabindex: '0', class: 'screen', 'aria-label': '游戏屏幕，点击后可用键盘操作' });
   const ctx = cv.getContext('2d')!;
   const img = ctx.createImageData(128, 128);
@@ -47,15 +48,48 @@ export function createConsole(): { el: HTMLElement; focus(): void; screen: HTMLC
     return el;
   };
 
+  // —— 时间轴 ——
+  const range = h('input', { type: 'range', min: '0', max: '0', value: '0', 'aria-label': '时间轴：拖动回到过去', oninput: () => app.seek(+range.value) });
+  const when = h('span', { class: 'when' });
+  const time = h('div', { class: 'timeline' },
+    h('button', { title: '退回一条指令', onclick: () => app.stepBack() }, '倒退一步'),
+    h('button', { title: '上一帧', 'aria-label': '上一帧', onclick: () => app.seek(app.machine.frame - 1) }, '◀'), range,
+    h('button', { title: '重演下一帧', 'aria-label': '重演下一帧', onclick: () => app.seek(app.machine.frame + 1) }, '▶'), when);
+  const syncTime = () => {
+    const { history: hs, machine: m } = app;
+    range.min = String(hs.start);
+    range.max = String(Math.max(hs.end, m.frame));
+    range.value = String(m.frame);
+    when.textContent = `${((m.frame - Math.max(hs.end, m.frame)) / 60).toFixed(1)} 秒`;
+  };
+
+  // —— 外观 ——
+  const SKINS = [['tofu', '嫩豆腐'], ['matcha', '抹茶'], ['mapo', '麻婆'], ['sesame', '黑芝麻']];
+  const skin = h('select', { 'aria-label': '外壳颜色', onchange: () => { setPref('skin', skin.value); look(); } }, SKINS.map(([v, n]) => h('option', { value: v }, n)));
+  skin.value = getPref('skin', 'tofu');
+  if (!skin.value) skin.value = 'tofu';
+  const crt = h('button', { 'aria-pressed': 'false', onclick: () => { setPref('crt', getPref('crt', '0') === '1' ? '0' : '1'); look(); } }, '荧光屏');
+  const look = () => {
+    el.dataset.skin = skin.value;
+    const on = getPref('crt', '0') === '1';
+    el.classList.toggle('crt-on', on);
+    crt.classList.toggle('on', on);
+    crt.setAttribute('aria-pressed', String(on));
+  };
+
   const el = h('div', { class: 'shell' },
-    h('div', { class: 'bezel' }, h('div', { class: 'glass' }, cv, start), h('div', { class: 'bezel-foot' }, led, status, h('span', { class: 'load', title: 'CPU 忙碌程度' }, load))),
+    h('div', { class: 'bezel' }, h('div', { class: 'glass' }, cv, h('div', { class: 'crt' }), start), h('div', { class: 'bezel-foot' }, led, status, h('span', { class: 'load', title: 'CPU 忙碌程度' }, load))),
     h('div', { class: 'brand' }, h('b', null, '豆腐机'), ' TOFU-8'),
     h('div', { class: 'controls' },
       h('div', { class: 'dpad' }, btn(1, 'd-up', '', '上'), btn(4, 'd-left', '', '左'), h('span', { class: 'mid' }), btn(8, 'd-right', '', '右'), btn(2, 'd-down', '', '下')),
       h('div', { class: 'pills' }, h('label', null, btn(128, 'pill', '', '选择'), '选择'), h('label', null, btn(64, 'pill', '', '开始'), '开始')),
       h('div', { class: 'ab' }, btn(32, 'b', 'B', 'B 键'), btn(16, 'a', 'A', 'A 键'))));
+  look();
+  const wrap = h('div', { class: 'device' }, el, h('div', { class: 'extras' }, !player && time, h('div', { class: 'row looks' }, crt, skin)));
 
+  let slow = 0;
   const paint = () => {
+    if (!app.running || ++slow % 6 === 0) syncTime();
     img.data.set(app.machine.screen);
     ctx.putImageData(img, 0, 0);
     const { machine: m } = app;
@@ -72,5 +106,5 @@ export function createConsole(): { el: HTMLElement; focus(): void; screen: HTMLC
   app.on('frame', paint);
   app.on('run', state);
   app.on('cart', () => setTimeout(state));
-  return { el, focus: () => cv.focus({ preventScroll: true }), screen: cv };
+  return { el: wrap, focus: () => cv.focus({ preventScroll: true }), screen: cv };
 }

@@ -19,12 +19,12 @@ function singleFile(): Plugin {
           delete bundle[k];
         } else if (k.endsWith('.css')) {
           const css = String(f.source);
-          page = page.replace(/<link rel="stylesheet"[^>]*>/, () => `<style>${css}</style>`);
+          page = page.replace(/<link rel="stylesheet"[^>]*>/, () => `<style id="tofu-css">${css}</style>`);
           delete bundle[k];
         }
       }
       page = page.replace(/<script type="module"[^>]*><\/script>/, '');
-      page = page.replace('</body>', () => `<script>${js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--')}</script>\n</body>`);
+      page = page.replace('</body>', () => `<script id="tofu-app">${js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--')}</script>\n</body>`);
       html.source = page;
     },
   };

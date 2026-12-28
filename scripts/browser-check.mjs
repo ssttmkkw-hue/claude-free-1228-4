@@ -27,14 +27,10 @@ const check = async (name, f) => {
   }
 };
 const shot = (n) => page.screenshot({ path: shots + n + '.png' });
+const menu = async (item) => { await page.locator('.menu summary').click(); await page.locator('.menu').getByText(item, { exact: true }).click(); };
 const state = (f) => page.evaluate(f);
 const tab = (t) => page.getByRole('tab', { name: t, exact: true }).click();
-const setCode = async (s) => {
-  await state((s) => { const v = window.tofuEditor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } }); }, s);
-};
-const evalWith = (f, a) => page.evaluate(f, a);
-const code = (s) => evalWith((s) => { const v = window.tofuEditor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } }); }, s);
-void setCode;
+const code = (s) => page.evaluate((s) => { const v = window.tofuEditor.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: s } }); }, s);
 
 console.log('浏览器检查 ' + url);
 await page.goto(url);
@@ -122,7 +118,7 @@ await check('悬停说明', async () => {
   return (await page.locator('.tip').textContent()).includes('传送');
 });
 await check('导出后导入，内容一致', async () => {
-  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出', exact: true }).first().click()]);
+  const [d] = await Promise.all([page.waitForEvent('download'), menu('卡带文件')]);
   const path = shots + 'cart.tofu';
   await d.saveAs(path);
   const src = JSON.parse(readFileSync(path, 'utf8')).source;
@@ -130,6 +126,61 @@ await check('导出后导入，内容一致', async () => {
   await page.waitForTimeout(300);
   return (await state(() => window.tofu.cart.source)) === src;
 });
+await check('时间倒流：回到过去再重演，画面一致', async () => {
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('星空', { exact: true }).click();
+  await page.waitForTimeout(1200);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const ok = await state(() => {
+    const { tofu: t } = window, m = t.machine, f = m.frame, h = m.hash();
+    t.seek(f - 40);
+    const past = m.frame === f - 40 && m.hash() !== h;
+    t.seek(f);
+    return past && m.hash() === h;
+  });
+  await page.getByRole('button', { name: '倒退一步' }).click();
+  await page.getByRole('button', { name: '继续', exact: true }).click();
+  await page.waitForTimeout(200);
+  return ok && state(() => window.tofu.running);
+});
+await check('热力图', async () => {
+  await tab('热力图');
+  await page.waitForTimeout(1500);
+  await shot('11-heat');
+  return (await page.locator('.hot-lines button').count()) > 5;
+});
+await check('荧光屏与外壳', async () => {
+  await page.getByRole('button', { name: '荧光屏' }).click();
+  await page.getByLabel('外壳颜色').selectOption('matcha');
+  await page.waitForTimeout(200);
+  await shot('12-crt');
+  await page.getByRole('button', { name: '荧光屏' }).click();
+  await page.getByLabel('外壳颜色').selectOption('tofu');
+});
+await check('图片卡带往返', async () => {
+  const [d] = await Promise.all([page.waitForEvent('download'), menu('图片卡带')]);
+  await d.saveAs(shots + 'cart.png');
+  const src = await state(() => window.tofu.cart.source);
+  await tab('代码');
+  await code('HLT');
+  await page.locator('input[type=file]').first().setInputFiles(shots + 'cart.png');
+  await page.waitForTimeout(500);
+  return (await state(() => window.tofu.cart.source)) === src;
+});
+await check('单文件网页可独立运行', async () => {
+  const [d] = await Promise.all([page.waitForEvent('download'), menu('单文件网页')]);
+  await d.saveAs(shots + 'player.html');
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => problems.push('播放器异常：' + e.message));
+  await p.goto(new URL('../.shots/player.html', import.meta.url).href);
+  await p.locator('.cover').click();
+  await p.waitForTimeout(500);
+  await p.screenshot({ path: shots + '13-player.png' });
+  const ok = await p.evaluate(() => window.tofu.running && window.tofu.machine.frame > 10);
+  await p.close();
+  return ok;
+});
+await tab('代码');
 await check('刷新后自动恢复', async () => {
   await code('; 记住我\nHLT\n');
   await page.waitForTimeout(700);

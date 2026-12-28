@@ -5,6 +5,7 @@ import { Machine, type StopReason } from '../core/machine';
 import { H, MEM } from '../core/hw';
 import { renderLine } from '../core/video';
 import { hex } from '../core/cpu';
+import { History } from '../core/history';
 import { Speaker } from './audio';
 import { toast } from './dom';
 import { newId, saveSlot, setCurrent } from './store';
@@ -22,6 +23,7 @@ class App {
   running = false;
   started = false;
   speaker = new Speaker();
+  history = new History(30);
   pad = 0;
   key = 0;
   fps = 0;
@@ -51,6 +53,7 @@ class App {
     this.compile();
     this.started = false;
     this.machine.load({ chunks: [] });
+    this.history.clear();
     this.emit('frame');
   }
 
@@ -84,6 +87,7 @@ class App {
     if (this.cart[area][offset] === value) return;
     this.cart[area][offset] = value;
     this.machine.mem[{ tiles: MEM.TILES, map: MEM.MAP, music: MEM.MUSIC }[area] + offset] = value;
+    this.history.mark();
     this.touch();
   }
   /** 暂停时也让画面反映最新内存 */
@@ -102,6 +106,7 @@ class App {
     this.loaded = this.build;
     this.machine.load(toRom(this.cart, this.build.chunks));
     this.inputFrame = -1;
+    this.history.clear();
     this.started = true;
     this.syncBreakpoints();
     return true;
@@ -145,6 +150,7 @@ class App {
   private feedInput() {
     if (this.inputFrame === this.machine.frame) return;
     this.inputFrame = this.machine.frame;
+    this.history.record(this.machine, this.pad, this.key);
     this.machine.setInput(this.pad, this.key);
   }
   /** 执行一条指令 */
@@ -178,6 +184,24 @@ class App {
     this.machine.resume();
     this.feedInput();
     this.explain(this.machine.runFrame());
+    this.after();
+  }
+  /** 时间倒流：回到某一帧的开头 */
+  seek(frame: number) {
+    if (!this.started) return;
+    if (this.running) this.stop();
+    const h = this.history;
+    const fed = h.seek(this.machine, Math.max(h.start, Math.min(h.end, frame)));
+    if (fed !== null) this.inputFrame = fed;
+    this.after();
+  }
+  /** 时间倒流：退回一条指令 */
+  stepBack() {
+    if (!this.started) return;
+    if (this.running) this.stop();
+    const fed = this.history.stepBack(this.machine);
+    if (fed === null) return toast('已经退到记录的起点了');
+    this.inputFrame = fed;
     this.after();
   }
   private after() {

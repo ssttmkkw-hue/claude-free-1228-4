@@ -26,7 +26,7 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
     if (app.running) return toast('请先暂停再修改寄存器');
     const s = prompt(`R${i} 的新值（0–255，可写 0x1F）`, String(app.machine.cpu.r[i]));
     const n = s === null ? NaN : Number(s);
-    if (Number.isInteger(n)) { app.machine.cpu.r[i] = n; refresh(); }
+    if (Number.isInteger(n)) { app.machine.cpu.r[i] = n; app.history.mark(); refresh(); }
   };
 
   const addr = h('input', { class: 'addr', 'aria-label': '内存地址', value: 'D000', maxlength: '6', size: '6', onchange: () => {
@@ -76,6 +76,7 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
     const n = s === null ? NaN : parseInt(s, 16);
     if (Number.isNaN(n)) return;
     app.machine.write(a, n);
+    app.history.mark();
     app.redraw();
     refresh();
   };

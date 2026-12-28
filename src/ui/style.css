@@ -231,3 +231,58 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
   .prose { padding: 4px 14px 30px; }
 }
 @media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
+
+/* 时间轴与外观 */
+.extras { margin: 24px 4px 0; display: grid; gap: 8px; }
+.timeline { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.timeline button { padding: 3px 8px; }
+.timeline input { flex: 1; min-width: 0; padding: 0; accent-color: var(--chili); }
+.when { width: 56px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.looks { font-size: 12.5px; }
+.keys { margin-top: 8px; text-align: left; padding: 0 4px; }
+.crt { position: absolute; inset: 0; pointer-events: none; display: none; }
+.crt-on .crt { display: block; background:
+  repeating-linear-gradient(rgba(0, 0, 0, 0) 0 1.6px, rgba(0, 0, 0, .3) 1.6px 2.62px),
+  repeating-linear-gradient(90deg, rgba(255, 40, 40, .07) 0 1px, rgba(40, 255, 40, .05) 1px 2px, rgba(40, 60, 255, .07) 2px 3px),
+  radial-gradient(ellipse at center, rgba(255, 255, 255, .07) 0, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, .5) 100%); }
+.crt-on .screen { filter: brightness(1.22) saturate(1.15) blur(.45px); border-radius: 14px / 12px; }
+.crt-on .crt { border-radius: 14px / 12px; }
+.crt-on .glass:focus-within { box-shadow: none; }
+.shell[data-skin='matcha'] { background: linear-gradient(#e3edc8, #c6d9a0); box-shadow: 0 10px 0 #8fa766, 0 16px 22px rgba(50, 60, 20, .3); }
+.shell[data-skin='mapo'] { background: linear-gradient(#d8553a, #b8341f); box-shadow: 0 10px 0 #7d1f10, 0 16px 22px rgba(70, 20, 10, .35); }
+.shell[data-skin='sesame'] { background: linear-gradient(#56494a, #3d3335); box-shadow: 0 10px 0 #211a1c, 0 16px 22px rgba(30, 20, 10, .4); }
+.shell[data-skin='mapo'] :is(.brand, .brand b, .pills label), .shell[data-skin='sesame'] :is(.brand, .brand b, .pills label) { color: #f3e3cb; }
+.shell[data-skin='mapo'] .pad-btn.a { background: #f0b93a; color: #3a1a08; }
+.shell[data-skin='sesame'] :is(.dpad .pad-btn, .pill, .mid) { background: #1d1617; }
+
+/* 导出菜单 */
+.menu { position: relative; }
+.menu summary { list-style: none; background: var(--paper); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 11px; cursor: pointer; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; background: var(--paper); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 10px 28px rgba(60, 40, 20, .25); padding: 5px; width: 220px; }
+.menu > div button { display: grid; width: 100%; text-align: left; border: none; background: none; padding: 6px 10px; }
+.menu > div button:hover { background: var(--paper-2); }
+.menu > div span { font-size: 12.5px; color: var(--ink-2); }
+
+/* 热力图 */
+.heat { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 20px; align-content: flex-start; }
+.heat-left { flex: 1 1 300px; max-width: 460px; }
+.heat-right { flex: 1 1 240px; }
+.heat h2 { font: 700 18px var(--serif); margin: 0; }
+.legend { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12.5px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; margin-left: 8px; }
+.legend i:first-child { margin-left: 0; }
+.heat-wrap { position: relative; line-height: 0; }
+.heat-map { width: 100%; image-rendering: pixelated; border-radius: 6px; background: #1c1c1c; cursor: crosshair; }
+.regions span { position: absolute; left: 0; right: 0; border-top: 1px solid rgba(255, 255, 255, .28); color: rgba(255, 255, 255, .8); font-size: 11px; line-height: 15px; padding: 0 5px; text-align: right; pointer-events: none; text-shadow: 0 1px 2px #000; }
+.heat-info { font-family: var(--mono); font-size: 12.5px; margin: 8px 0; min-height: 20px; }
+.hot-lines { display: grid; gap: 3px; }
+.hot-lines button { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; text-align: left; border: none; background: none; padding: 3px 6px 6px; font-size: 12.5px; }
+.hot-lines button:hover { background: var(--paper-2); }
+.hot-lines .n { color: var(--ink-2); font-family: var(--mono); }
+.hot-lines code { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.hot-lines i { position: absolute; left: 6px; bottom: 2px; height: 2px; background: var(--chili); max-width: calc(100% - 12px); }
+
+/* 播放器 */
+.player #app { max-width: 440px; margin: 0 auto; padding: 18px 14px; height: auto; }
+.player-title { font: 700 22px var(--serif); text-align: center; margin: 0 0 14px; }

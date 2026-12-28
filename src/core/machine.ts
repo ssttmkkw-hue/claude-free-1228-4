@@ -1,6 +1,7 @@
 /** 整机：把 CPU、显示、音效、输入接在同一块 64KB 内存上，并负责时序。 */
 import { Cpu, type Bus, type CpuState } from './cpu';
 import { CYCLES_PER_LINE, DEFAULT_PALETTE, H, LINES, MEM, W } from './hw';
+import { OPS } from './isa';
 import { gpuCommand, putChar, renderLine } from './video';
 import { apuFrame, apuSnapshot, apuWrite, newApu, type ApuState } from './apu';
 
@@ -25,6 +26,8 @@ export interface Snapshot {
   lineCycles: number;
   frame: number;
   pad: number;
+  /** 开机以来执行的指令数 */
+  icount: number;
 }
 
 export type StopReason = 'frame' | 'break' | 'watch' | 'brk' | 'fault';
@@ -49,6 +52,7 @@ export class Machine implements Bus {
   line = 128;
   lineCycles = 0;
   frame = 0;
+  icount = 0;
   rom: Rom = { chunks: [] };
   breakpoints = new Set<number>();
   watch = new Set<number>();
@@ -82,7 +86,7 @@ export class Machine implements Bus {
     this.cpu.reset();
     this.apu = newApu();
     this.line = 128;
-    this.lineCycles = this.frame = this.prevPad = this.busy = this.busyAcc = 0;
+    this.lineCycles = this.frame = this.icount = this.prevPad = this.busy = this.busyAcc = 0;
     this.skipBreak = this.watchHit = -1;
     mem[0xc608] = 128;
     for (let i = 3; i < this.screen.length; i += 4) this.screen[i] = 255;
@@ -158,10 +162,12 @@ export class Machine implements Bus {
     const pc = cpu.pc;
     const n = cpu.step();
     if (this.profile) {
-      this.profile.exec[pc]++;
+      // 整条指令的字节都算「执行」，这样热力图不会把取指误当作读数据
+      for (let k = OPS[this.mem[pc]]?.size ?? 1; k--; ) this.profile.exec[(pc + k) & 0xffff]++;
       this.profile.cycles[pc] += n;
     }
     this.busyAcc += n;
+    this.icount++;
     return n;
   }
 
@@ -218,7 +224,7 @@ export class Machine implements Bus {
     return {
       mem: this.mem.slice(), screen: this.screen.slice(), cpu: this.cpu.save(),
       apu: { ...this.apu, timer: [...this.apu.timer] },
-      line: this.line, lineCycles: this.lineCycles, frame: this.frame, pad: this.prevPad,
+      line: this.line, lineCycles: this.lineCycles, frame: this.frame, pad: this.prevPad, icount: this.icount,
     };
   }
   restore(s: Snapshot) {
@@ -230,6 +236,7 @@ export class Machine implements Bus {
     this.lineCycles = s.lineCycles;
     this.frame = s.frame;
     this.prevPad = s.pad;
+    this.icount = s.icount;
     this.skipBreak = this.watchHit = -1;
   }
 

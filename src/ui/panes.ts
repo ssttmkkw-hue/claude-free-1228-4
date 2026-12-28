@@ -2,9 +2,10 @@
 import { EXAMPLES } from '../content/examples';
 import { LESSONS } from '../content/lessons';
 import { manual } from '../content/manual';
-import { decodeCart, encodeCart, newCart, type Cart } from '../core/cart';
+import { newCart, type Cart } from '../core/cart';
 import { app } from './app';
-import { download, h, md, toast } from './dom';
+import { h, md, toast } from './dom';
+import { exportCart } from './share';
 import { deleteSlot, getPref, listSlots, loadSlot, newId, saveSlot, setPref } from './store';
 
 export function createTutorial(openLesson: (c: Cart) => void): HTMLElement {
@@ -70,13 +71,6 @@ const BLANK = `; 新的卡带。按 Ctrl+回车 运行。
     ; 在这里写点什么
     JMP 主循环
 `;
-
-export const exportCart = (c: Cart) => download(`${c.name.replace(/[\\/:*?"<>|]/g, '_')}.tofu`, encodeCart(c));
-
-export async function readCartFile(f: File): Promise<Cart> {
-  if (f.size > 4e6) throw new Error('文件太大，不像是卡带');
-  return decodeCart(await f.text());
-}
 
 export function createManual(): HTMLElement {
   const body = h('article', { class: 'prose', html: md(manual()) });
