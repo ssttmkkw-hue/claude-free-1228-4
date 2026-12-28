@@ -102,6 +102,7 @@ export function createMap(): HTMLElement {
     drag = null;
     done();
   });
+  cv.addEventListener('pointercancel', () => { drag = null; draw(); });
   cv.addEventListener('pointerleave', () => { if (!drag) { hover = null; draw(); } });
   sheet.addEventListener('pointerdown', (e) => {
     const r = sheet.getBoundingClientRect();

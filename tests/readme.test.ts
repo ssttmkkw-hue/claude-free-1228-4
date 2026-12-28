@@ -10,8 +10,13 @@ it('README 里的豆语示例能编译', () => {
   for (const [, source] of all) expect(compileCart({ lang: 'dou', source }).errors).toEqual([]);
 });
 
+it('手册里的宏示例能汇编', () => {
+  const [, source] = /```\n(\.macro[\s\S]*?)```/.exec(manual())!;
+  expect(compileCart({ lang: 'asm', source }).errors).toEqual([]);
+});
+
 it('手册里的豆语示例能编译', () => {
-  const all = [...manual().matchAll(/```\n((?:大变量|常量 速度)[\s\S]*?)```/g)];
-  expect(all.length).toBe(2);
+  const all = [...manual().matchAll(/```\n((?:大变量|大数组|常量 速度)[\s\S]*?)```/g)];
+  expect(all.length).toBe(3);
   for (const [, source] of all) expect(compileCart({ lang: 'dou', source }).errors).toEqual([]);
 });

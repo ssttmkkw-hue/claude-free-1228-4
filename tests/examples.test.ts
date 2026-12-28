@@ -121,3 +121,12 @@ it('贪吃蛇：吃到豆子会加分，撞墙后显示结束', () => {
   expect(getPixel(m.mem, 24, 50)).toBe(1); // 结束框的边
   expect(m.saveRam()[0], '最高分写进存档').toBe(v('分数'));
 });
+
+it('烟花：火星最多时每帧也来得及算完', () => {
+  const cart = EXAMPLES.find((e) => e.id === 'fire')!.cart;
+  const m = new Machine();
+  m.load(toRom(cart, compileCart(cart).chunks));
+  let slowest = 0;
+  for (let f = 0; f < 600; f++) { m.setInput(f % 8 ? 0 : 16, 0); m.runFrame(); slowest = Math.max(slowest, m.busy); }
+  expect(slowest).toBeLessThan(81920);
+});

@@ -21,7 +21,7 @@ export interface AsmSymbol {
   kind: 'label' | 'const' | 'var';
   /** 变量占几个字节 */
   size?: number;
-  /** 按 16 位数显示（豆语的大变量） */
+  /** 按 16 位数显示（豆语的大变量；size 大于 2 时是大数组，先放全部低字节，再放全部高字节） */
   wide?: boolean;
 }
 export interface AsmResult {
@@ -35,6 +35,13 @@ export interface AsmResult {
   lineAddr: Map<number, number>;
   /** 指令地址 → 行号 */
   addrLine: Map<number, number>;
+  macros: Map<string, Macro>;
+}
+export interface Macro {
+  params: string[];
+  /** 定义所在的行 */
+  line: number;
+  body: string[];
 }
 
 interface Tok {
@@ -142,7 +149,7 @@ const regOf = (s: string): { k: 'R' | 'P'; n: number } | null => {
 /** 递归下降的表达式解析器 */
 class Parser {
   i = 0;
-  constructor(public toks: Tok[], private scope: string, private eol: number) {}
+  constructor(public toks: Tok[], private scope: string, public src: string) {}
   get cur(): Tok | undefined {
     return this.toks[this.i];
   }
@@ -157,7 +164,7 @@ class Parser {
   }
   fail(msg: string): never {
     const t = this.cur;
-    throw new AsmError(msg, t?.col ?? this.eol, t ? t.end - t.col : 1);
+    throw new AsmError(msg, t?.col ?? this.src.length, t ? t.end - t.col : 1);
   }
   need(s: string, why: string) {
     if (!this.eat(s)) this.fail(why);
@@ -298,7 +305,7 @@ export function suggest(word: string, options: Iterable<string>) {
   return best ? `，你是不是想写「${best}」？` : '';
 }
 
-const DIRECTIVES = ['org', 'byte', 'word', 'fill', 'pix', 'var', 'code', 'data', 'equ'];
+const DIRECTIVES = ['macro', 'endm', 'org', 'byte', 'word', 'fill', 'pix', 'var', 'code', 'data', 'equ'];
 const DIR_ALIAS: Record<string, string> = { db: 'byte', text: 'byte', dw: 'word', space: 'fill' };
 
 interface Item {
@@ -306,7 +313,13 @@ interface Item {
   addr: number;
   emit(ctx: Ctx): number[];
   size: number;
+  /** 来自哪一次宏展开，用于报错 */
+  from: Use | null;
 }
+/** 宏的一次使用：调用处的位置，以及正在展开的行 */
+interface Use { col: number; len: number; name: string; line: number }
+/** 宏里再用宏，最多这么多层 */
+const MACRO_DEPTH = 16;
 
 export function assemble(source: string): AsmResult {
   const errors: AsmIssue[] = [];
@@ -321,9 +334,13 @@ export function assemble(source: string): AsmResult {
   let varPtr: number = MEM.RAM;
   let scope = '';
   let lineNo = 0;
+  const macros = new Map<string, Macro>();
+  let use: Use | null = null;
+  let nest = 0, uses = 0;
 
-  const report = (e: unknown, line = lineNo) => {
+  const report = (e: unknown, line = lineNo, from = use) => {
     if (!(e instanceof AsmError)) throw e;
+    if (from) return void errors.push({ line, col: from.col, len: from.len, msg: `宏「${from.name}」展开到第 ${from.line} 行时出错：${e.message}` });
     errors.push({ line, col: e.col, len: Math.max(1, e.len), msg: e.message });
   };
 
@@ -374,7 +391,7 @@ export function assemble(source: string): AsmResult {
   const add = (size: number, emit: Item['emit'], col = 0) => {
     const addr = pcs[seg];
     if (addr + size > 65536) throw new AsmError('超出了 64KB 内存的末尾', col);
-    items.push({ line: lineNo, addr, size, emit });
+    items.push({ line: lineNo, addr, size, emit, from: use });
     pcs[seg] += size;
     return addr;
   };
@@ -391,7 +408,7 @@ export function assemble(source: string): AsmResult {
 
   const parseLine = (src: string) => {
     const toks = tokenize(src);
-    const p = new Parser(toks, scope, src.length);
+    const p = new Parser(toks, scope, src);
     // 标签（一行可以有多个）
     for (;;) {
       const local = p.is('.') && toks[p.i + 1]?.t === 'id' && toks[p.i + 2]?.s === ':' && toks[p.i + 2]?.t === 'op';
@@ -401,13 +418,11 @@ export function assemble(source: string): AsmResult {
       if (local && !scope) throw new AsmError('局部标签（以点开头）必须写在某个普通标签之后', t.col - 1, t.end - t.col + 1);
       p.i += local ? 3 : 2;
       if (!local) scope = t.s;
-      const pp = new Parser(toks, scope, src.length);
-      pp.i = p.i;
       define(local ? scope + '.' + t.s : t.s, pcs[seg], 'label', t);
     }
     if (!p.cur) return;
     // 重新建立解析器，使局部标签使用最新的作用域
-    const q = new Parser(toks, scope, src.length);
+    const q = new Parser(toks, scope, src);
     q.i = p.i;
     if (q.is('.')) return directive(q);
     const t = q.cur!;
@@ -430,8 +445,10 @@ export function assemble(source: string): AsmResult {
     const mn = ALIASES[up] ?? up;
     const forms = BY_MN.get(mn);
     if (!forms) {
+      const mac = macros.get(t.s);
+      if (mac) return expand(mac, t, q);
       const next = q.cur;
-      const tip = !next && !/^[a-z]+$/i.test(t.s) ? '；如果它是标签，后面要加冒号' : suggest(up, [...MNEMONICS, ...Object.keys(ALIASES)]);
+      const tip = suggest(t.s, macros.keys()) || (!next && !/^[a-z]+$/i.test(t.s) ? '；如果它是标签，后面要加冒号' : suggest(up, [...MNEMONICS, ...Object.keys(ALIASES)]));
       throw new AsmError(`没有「${t.s}」这条指令${tip}`, t.col, t.end - t.col);
     }
     const ops: Operand[] = [];
@@ -470,6 +487,55 @@ export function assemble(source: string): AsmResult {
     }, t.col);
     if (!lineAddr.has(lineNo)) lineAddr.set(lineNo, addr);
     addrLine.set(addr, lineNo);
+  };
+
+  /** 把宏的正文代入参数，当作写在这里的代码来汇编 */
+  const expand = (mac: Macro, t: Tok, q: Parser) => {
+    const args: string[] = [];
+    if (q.cur) {
+      // 参数按逗号切开原文；括号里的逗号不算
+      let from = q.cur.col, level = 0;
+      for (const k of q.toks.slice(q.i)) {
+        if (k.t !== 'op') continue;
+        if ('(['.includes(k.s)) level++;
+        else if (')]'.includes(k.s)) level--;
+        else if (k.s === ',' && !level) { args.push(q.src.slice(from, k.col)); from = k.end; }
+      }
+      args.push(q.src.slice(from, q.toks.at(-1)!.end));
+    }
+    const { params } = mac;
+    if (args.length !== params.length) throw new AsmError(`宏「${t.s}」需要 ${params.length} 个参数${params.length ? `（${params.join('，')}）` : ''}，这里给了 ${args.length} 个`, t.col, t.end - t.col);
+    const empty = args.findIndex((a) => !a.trim());
+    if (empty >= 0) throw new AsmError(`宏「${t.s}」的参数「${params[empty]}」是空的`, t.col, t.end - t.col);
+    if (nest >= MACRO_DEPTH) throw new AsmError(`宏「${t.s}」一层套一层，超过了 ${MACRO_DEPTH} 层；宏不能用到自己`, t.col, t.end - t.col);
+    // 参数里的局部标签属于调用处，展开后作用域变了，先写成全名
+    const outer = scope;
+    const full = args.map((a) => {
+      const s = rewrite(a.trim(), (w, local) => (local ? outer + w : w));
+      // 算式加上括号，代入「x * 2」时才不会改变先后顺序；带寄存器或方括号的是寻址方式，不能加
+      const ks = tokenize(s);
+      return ks.length > 1 && !ks.some((k) => k.s === '[' || (k.t === 'id' && regOf(k.s))) ? `(${s})` : s;
+    });
+    const saved = use;
+    nest++;
+    scope = `_宏${++uses}`; // 宏里的局部标签每次展开各不相同
+    try {
+      mac.body.forEach((line, k) => {
+        use = { ...(saved ?? { col: t.col, len: t.end - t.col, name: t.s }), line: mac.line + 1 + k };
+        try {
+          parseLine(rewrite(line, (w, local) => {
+            const n = local ? -1 : params.indexOf(w);
+            return n < 0 ? w : full[n];
+          }));
+        } catch (e) {
+          report(e);
+        }
+      });
+    } finally {
+      use = saved;
+      scope = outer;
+      nest--;
+    }
   };
 
   const directive = (q: Parser) => {
@@ -569,8 +635,49 @@ export function assemble(source: string): AsmResult {
     throw new AsmError(`没有「.${t!.s}」这条伪指令${suggest(raw, DIRECTIVES)}`, dot.col, len);
   };
 
+  // —— 收集宏：可以先使用后定义 ——
+  let open: Macro | null = null;
+  const plain = lines.map((src, i) => {
+    const m = /^\s*\.(macro|endm)(?![\p{L}\p{N}_])/iu.exec(src);
+    if (!m) {
+      if (!open) return src;
+      open.body.push(src);
+      return '';
+    }
+    lineNo = i + 1;
+    const col = src.indexOf('.'), len = m[1].length + 1;
+    try {
+      const end = m[1].toLowerCase() === 'endm';
+      if (end) {
+        if (!open) throw new AsmError('.endm 前面没有配对的 .macro', col, len);
+        open = null;
+        return '';
+      }
+      if (open) throw new AsmError(`宏里不能再定义宏；第 ${open.line} 行的 .macro 还没有用 .endm 结束`, col, len);
+      open = { params: [], line: lineNo, body: [] }; // 即使名字有错也先记下，免得正文跟着报错
+      const [name, ...rest] = tokenize(src).slice(2);
+      if (name?.t !== 'id') throw new AsmError('.macro 后面应当是宏的名字，例如 .macro 画点 x, y', col, len);
+      const nl = name.end - name.col;
+      if (regOf(name.s) || BY_MN.has(name.s.toUpperCase()) || ALIASES[name.s.toUpperCase()]) throw new AsmError(`「${name.s}」是指令或寄存器的名字，不能用作宏`, name.col, nl);
+      const old = macros.get(name.s);
+      if (old) throw new AsmError(`宏「${name.s}」重复定义，第 ${old.line} 行已经有了`, name.col, nl);
+      rest.forEach((t, k) => {
+        if (k % 2 ? t.s !== ',' || t.t !== 'op' || k === rest.length - 1 : t.t !== 'id') throw new AsmError('宏的参数应当是用逗号隔开的名字', t.col, t.end - t.col);
+        if (k % 2) return;
+        if (regOf(t.s) || open!.params.includes(t.s)) throw new AsmError(`「${t.s}」不能用作参数名：${regOf(t.s) ? '它是寄存器' : '前面已经有了'}`, t.col, t.end - t.col);
+        open!.params.push(t.s);
+      });
+      macros.set(name.s, open);
+    } catch (e) {
+      report(e);
+    }
+    return '';
+  });
+  if (open) { lineNo = (open as Macro).line; report(new AsmError('这个 .macro 没有找到配对的 .endm', 0, 6)); }
+  lineNo = 0;
+
   // —— 第一遍 ——
-  for (const src of lines) {
+  for (const src of plain) {
     lineNo++;
     try {
       parseLine(src);
@@ -610,13 +717,17 @@ export function assemble(source: string): AsmResult {
         last.data = d;
       } else if (bytes.length) chunks.push({ addr: it.addr, data: Uint8Array.from(bytes) });
     } catch (e) {
-      report(e, it.line);
+      report(e, it.line, it.from);
     }
   }
   errors.sort((a, b) => a.line - b.line || a.col - b.col);
   // 同一处的同一条错误只报一次（常量会被求值多次）
   const uniq = errors.filter((e, i) => i === 0 || e.line !== errors[i - 1].line || e.msg !== errors[i - 1].msg);
-  return { ok: uniq.length === 0, errors: uniq, chunks, size, symbols, lineAddr, addrLine };
+  return { ok: uniq.length === 0, errors: uniq, chunks, size, symbols, lineAddr, addrLine, macros };
+}
+/** 逐个替换代码中的名字，跳过字符串和注释。local 表示以点开头，此时传入的名字带着点 */
+function rewrite(src: string, f: (word: string, local: boolean) => string) {
+  return src.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|[;；].*|[\p{L}\p{N}_]+\.[\p{L}_][\p{L}\p{N}_]*|\.?[\p{L}_$\d][\p{L}\p{N}_]*/gu, (w) => (/^\.?[\p{L}_][\p{L}\p{N}_]*$/u.test(w) ? f(w, w[0] === '.') : w));
 }
 const toksEnd = (q: Parser) => q.toks[q.i - 1].end;
 

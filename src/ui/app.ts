@@ -6,6 +6,7 @@ import { H, MEM, SAVE_SIZE } from '../core/hw';
 import { renderLine } from '../core/video';
 import { hex } from '../core/cpu';
 import { History } from '../core/history';
+import { breakAddrs, stepLine, stepOver, type StepResult } from '../core/stepper';
 import { Speaker } from './audio';
 import { toast } from './dom';
 import { getPref, loadSave, newId, saveSlot, setCurrent, storeSave } from './store';
@@ -48,8 +49,9 @@ class App {
   }
 
   // —— 卡带 ——
-  open(cart: Cart, slot: string | null) {
-    this.flushSave();
+  /** 用户选择留在原来的卡带时返回 false */
+  open(cart: Cart, slot: string | null): boolean {
+    if (!this.flushSave() && !confirm(`「${this.cart.name}」的修改没能保存。仍然打开另一张卡带吗？选「取消」可以先导出它。`)) return false;
     this.dirty = false;
     this.flushRam();
     this.machine.watch.clear(); // 监视的地址属于上一张卡带
@@ -63,6 +65,7 @@ class App {
     this.machine.load({ chunks: [] });
     this.history.clear();
     this.emit('frame');
+    return true;
   }
 
   /** 任何修改都要调用：安排自动保存；源代码变化时重新编译检查错误 */
@@ -182,12 +185,7 @@ class App {
     if (!r) this.emit('stop');
   }
   syncBreakpoints() {
-    const bp = this.machine.breakpoints;
-    bp.clear();
-    for (const l of this.breakLines()) {
-      const a = this.loaded.lineAddr.get(l);
-      if (a !== undefined) bp.add(a);
-    }
+    this.machine.breakpoints = breakAddrs(this.breakLines(), this.loaded.lineAddr);
   }
 
   private feedInput() {
@@ -206,33 +204,16 @@ class App {
   }
   /** 豆语：执行到下一行源代码 */
   stepLine() {
+    this.walk((m, feed) => stepLine(m, this.loaded, feed));
+  }
+  /** 越过子程序调用：汇编越过一条 CALL，豆语越过一整行 */
+  stepOver() {
+    this.walk((m, feed) => (this.cart.lang === 'dou' ? stepLine(m, this.loaded, feed, true) : stepOver(m, feed)));
+  }
+  private walk(go: (m: Machine, feed: () => void) => StepResult) {
     if (!this.started && !this.boot()) return;
     if (this.running) this.stop();
-    const m = this.machine;
-    const line = () => this.loaded.addrLine.get(m.cpu.pc);
-    const from = line();
-    for (let i = 0; i < 1e6; i++) {
-      this.feedInput();
-      m.stepInstruction();
-      const l = line();
-      if (m.cpu.halted || (l !== undefined && (l !== from || m.cpu.pc === this.loaded.lineAddr.get(l)))) break;
-    }
-    this.after();
-  }
-  /** 越过子程序调用 */
-  stepOver() {
-    if (!this.started) return this.step();
-    if (this.running) this.stop();
-    const m = this.machine;
-    const op = m.mem[m.cpu.pc];
-    if (op !== 0x89 && op !== 0x8a) return this.step();
-    const target = (m.cpu.pc + (op === 0x89 ? 3 : 2)) & 0xffff;
-    const sp = m.cpu.sp;
-    for (let i = 0; i < 2e6; i++) {
-      this.feedInput();
-      m.stepInstruction();
-      if ((m.cpu.pc === target && m.cpu.sp === sp) || m.cpu.halted || m.breakpoints.has(m.cpu.pc)) break;
-    }
+    if (go(this.machine, () => this.feedInput()) === 'limit') toast('走了很久还没到下一处，可能是个不会返回的循环，先停在这里');
     this.after();
   }
   /** 运行一整帧后停下 */

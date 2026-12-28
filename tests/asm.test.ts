@@ -81,3 +81,42 @@ it('反汇编后再汇编，字节不变（全部指令）', () => {
     expect(bytes(t.text), t.text).toEqual(code);
   }
 });
+
+describe('宏', () => {
+  const same = (a: string, b: string) => expect(bytes(a)).toEqual(bytes(b));
+  it('代入参数，可以先用后定义、互相嵌套', () => {
+    same('设 GX, 5\n.macro 设 地址, 值\n MOV R0, 值\n ST [地址], R0\n.endm', 'MOV R0, 5\nST [GX], R0');
+    same('.macro 甲 x\n MOV R1, x\n.endm\n.macro 乙 x\n 甲 x\n 甲 x+1\n.endm\n乙 3', 'MOV R1, 3\nMOV R1, 4');
+    same('.MACRO 清\n MOV R0, 0\n.ENDM\n清\n清', 'MOV R0, 0\nMOV R0, 0');
+  });
+  it('参数可以是寄存器、寻址方式和带逗号的括号；算式不改变先后顺序', () => {
+    same('.macro 取 r, 从\n LD r, 从\n.endm\n取 R3, [P1+4]\n取 R2，[RAM+R1]', 'LD R3, [P1+4]\nLD R2, [RAM+R1]');
+    same('.macro 倍 n\n MOV R0, n * 2\n.endm\n倍 1 + 2', 'MOV R0, 6');
+  });
+  it('局部标签互不冲突，参数里的局部标签属于调用处', () => {
+    same('.macro 等 n\n MOV R7, n\n.x: WAIT\n DJNZ R7, .x\n.endm\n等 1\n等 2', 'MOV R7, 1\na: WAIT\nDJNZ R7, a\nMOV R7, 2\nb: WAIT\nDJNZ R7, b');
+    same('.macro 跳 去\n.x: JMP 去\n.endm\n主:\n NOP\n.x: NOP\n 跳 .x\n JMP .x', '主: NOP\nx: NOP\nJMP x\nJMP x');
+  });
+  it('不改字符串和注释里的字', () => same('.macro 字 x\n .byte "x", x ; x\n.endm\n字 5', '.byte "x", 5'));
+  it('行号落在使用宏的那一行', () => {
+    const r = assemble('.macro 二\n NOP\n NOP\n.endm\nHLT\n二');
+    expect([...r.addrLine]).toEqual([[0, 5], [1, 6], [2, 6]]);
+  });
+  const bad: [string, RegExp, number][] = [
+    ['.macro 甲 x\n NOP\n.endm\n甲', /需要 1 个参数（x），这里给了 0 个/, 4],
+    ['.macro 甲\n NOP', /没有找到配对的 .endm/, 1],
+    ['NOP\n.endm', /没有配对的 .macro/, 2],
+    ['.macro 甲\n 甲\n.endm\n甲', /不能用到自己/, 4],
+    ['.macro 甲 x\n MOV R0, x\n.endm\nNOP\n甲 999', /宏「甲」展开到第 2 行时出错：.*999/, 5],
+    ['.macro MOV\n.endm', /不能用作宏/, 1],
+    ['.macro 甲\n.endm\n.macro 甲\n.endm', /第 1 行已经有了/, 3],
+    ['.macro 甲 x y\n NOP\n.endm', /逗号隔开/, 1],
+    ['.macro 甲 x\n NOP\n.endm\n甲 1,', /是空的|这里给了 2 个/, 4],
+    ['.macro 画方块\n.endm\n画方决', /你是不是想写「画方块」/, 3],
+  ];
+  for (const [src, re, line] of bad) it('报错：' + src.replace(/\n/g, ' ⏎ '), () => {
+    const r = assemble(src);
+    expect(r.errors.map((e) => e.line)).toEqual([line]);
+    expect(r.errors[0].msg).toMatch(re);
+  });
+});

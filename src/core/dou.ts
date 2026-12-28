@@ -2,7 +2,7 @@
  * 豆语编译器：把中文小语言翻译成 TOFU-8 汇编。
  * 流程：词法 → 语法树 → 常量折叠 → 生成汇编文本（附行号对照表）。
  * 设计取舍：变量静态分配，因此不支持递归，换来的是生成的汇编短小、直白，初学者能读懂。
- * 平时按 8 位算；只有式子里出现「大变量」、或结果要存进大变量时，整个式子才改用 16 位。
+ * 平时按 8 位算；只有式子里出现「大变量」或「大数组」、或结果要存进大变量时，整个式子才改用 16 位。
  */
 import { suggest, type AsmIssue } from './asm';
 import { HWV } from './hw';
@@ -14,7 +14,7 @@ export interface DouResult {
   map: number[];
   /** 汇编变量名 → 豆语里的名字 */
   names: Map<string, string>;
-  /** 占两个字节的汇编变量名 */
+  /** 每个数占两个字节的汇编变量名 */
   wide: Set<string>;
 }
 
@@ -35,6 +35,7 @@ export const DOU_KEYWORDS = dict<string>({
   大变量: '能装下 0–65535 的变量，占两个字节，适合分数和精细的坐标。例如：大变量 分数 = 0。式子里只要有大变量，整个式子都按 16 位计算。',
   常量: '给数字起名字，编译时就算好。例如：常量 速度 = 2',
   数组: '一排变量，例如：数组 星X[48]，用 星X[3] 访问，编号从 0 开始，最多 256 个。',
+  大数组: '每格能装 0–65535 的数组，最多 256 格。例如：大数组 球X[8]，用 球X[i] 访问。适合一群东西的精细坐标和速度。',
   数据: '只读的一串数或文字，例如：数据 高度表 = 3, 5, 8，也可以是 "TEXT"。',
   函数: '把一段程序包起来反复使用。例如：函数 加倍(n) { 返回 n * 2 }。不支持递归。',
   返回: '结束函数，可以带回一个值。',
@@ -217,6 +218,8 @@ export function compileDou(source: string): DouResult {
   /** 外层变量里的大变量 */
   const wides = new Set<string>();
   const arrays = new Map<string, number>();
+  /** arrays 当中每格 16 位的。先连着放全部低字节，再放全部高字节，这样 8 位编号就够用 */
+  const wideArrays = new Set<string>();
   const datas = new Map<string, { items: number[]; text: boolean }>();
   const funcs = new Map<string, Func>();
   const taken = (n: string) => n in DOU_KEYWORDS || n in DOU_BUILTINS || n === '内存' || consts.has(n) || globals.has(n) || arrays.has(n) || datas.has(n) || funcs.has(n) || n in HWV;
@@ -371,7 +374,7 @@ export function compileDou(source: string): DouResult {
         if (e) func!.returns.push(e);
         return { k: 'return', e, p };
       }
-      case '常量': case '数组': case '数据': case '函数':
+      case '常量': case '数组': case '大数组': case '数据': case '函数':
         fail(`「${s}」只能写在最外层，不能放进大括号里`, p);
     }
     const e = expr();
@@ -420,14 +423,16 @@ export function compileDou(source: string): DouResult {
           consts.set(t.s, constant('常量'));
         } while (eat(','));
         endStmt();
-      } else if (eat('数组')) {
+      } else if (is('数组') || is('大数组')) {
+        const what = toks[i++].s;
         do {
-          const t = newName('数组');
-          need('[', '应写成「数组 名字[个数]」');
+          const t = newName(what);
+          need('[', `应写成「${what} 名字[个数]」`);
           const n = constant('数组大小');
           need(']', '缺少右方括号');
           if (n < 1 || n > 256) fail('数组大小应在 1 到 256 之间', t);
           arrays.set(t.s, n);
+          if (what === '大数组') wideArrays.add(t.s);
         } while (eat(','));
         endStmt();
       } else if (eat('数据')) {
@@ -514,7 +519,7 @@ export function compileDou(source: string): DouResult {
     if (funcs.has(n) || n in DOU_BUILTINS) return fail(`「${n}」是函数，调用时要加括号：${n}(…)`, p);
     return fail(`没有「${n}」这个变量${suggest(n, known()) || '，需要先用「变量」声明'}`, p);
   };
-  const byte = (v: number, p: Pos) => (v < -128 || v > 255 ? fail(`${v} 超出了一个字节的范围（0–255）${v > 255 && v < 65536 ? '，更大的数请用「大变量」' : ''}`, p) : v & 255);
+  const byte = (v: number, p: Pos) => (v < -128 || v > 255 ? fail(`${v} 超出了一个字节的范围（0–255）${v > 255 && v < 65536 ? '，更大的数请用「大变量」或「大数组」' : ''}`, p) : v & 255);
   const word = (e: Expr & { k: 'num' }) => {
     const v = e.w ?? e.v;
     return v < -32768 || v > 65535 ? fail(`${v} 超出了大变量的范围（0–65535）`, e.p) : v & 0xffff;
@@ -524,6 +529,7 @@ export function compileDou(source: string): DouResult {
   const isWide = (e: Expr, f = owner): boolean => {
     switch (e.k) {
       case 'name': return wideName(e.n, f);
+      case 'idx': return wideArrays.has(e.n);
       case 'un': return e.op !== '!' && isWide(e.a, f);
       case 'bin': return !LOGIC.includes(e.op) && (isWide(e.a, f) || isWide(e.b, f));
       case 'call': {
@@ -574,7 +580,7 @@ export function compileDou(source: string): DouResult {
   const value = (e: Expr): void => {
     const s = simple(e, 'R0');
     if (s) return emit(s);
-    if (isWide(e)) return wideValue(e);
+    if (isWide(e) && e.k !== 'idx') return wideValue(e); // 大数组的低字节可以直接读
     switch (e.k) {
       case 'str': return fail('文字只能用在「写字」里', e.p);
       case 'idx': {
@@ -635,6 +641,13 @@ export function compileDou(source: string): DouResult {
   const wideValue = (e: Expr): void => {
     if (e.k === 'num') return emit(`MOV P0, ${word(e)}`);
     if (e.k === 'name' && wideName(e.n)) return emit(`LD  P0, [${slot(e.n, e.p)}]`);
+    if (e.k === 'idx' && isWide(e)) {
+      const l = location(e), n = arrays.get(e.n)!;
+      if (l.dyn) value(l.dyn);
+      const at = l.dyn ? '+R0' : '';
+      emit(`LD  R1, [${l.base}+${n}${at}]`);
+      return emit(`LD  R0, [${l.base}${at}]`);
+    }
     if (e.k === 'call' && isWide(e)) return call(e, true);
     if (e.k === 'un' && e.op !== '!') {
       wideValue(e.a);
@@ -976,6 +989,18 @@ export function compileDou(source: string): DouResult {
         if (to.k !== 'idx') return;
         if (datas.has(to.n)) fail(`「${to.n}」是只读数据，需要修改请用「数组」`, to.p);
         const l = location(to);
+        if (wideArrays.has(to.n)) {
+          let at = '';
+          if (!l.dyn) wideValue(e);
+          else {
+            const idx = simple(l.dyn, 'R2');
+            if (idx && !hasCall(e)) { wideValue(e); emit(idx); }
+            else { value(l.dyn); emit('PUSH R0'); wideValue(e); emit('POP R2'); }
+            at = '+R2';
+          }
+          emit(`ST  [${l.base}+${arrays.get(to.n)!}${at}], R1`);
+          return emit(`ST  [${l.base}${at}], R0`);
+        }
         if (!l.dyn) { value(e); return emit(`ST  [${l.base}], R0`); }
         if (to.n === '内存' && isWide(l.dyn)) {
           farAddress(l.dyn, l.base);
@@ -1234,7 +1259,12 @@ lib_地图:
   };
   for (const g of globals) declare(`v_${g}`, g, wides.has(g));
   for (const f of funcs.values()) for (const l of f.locals) declare(`l_${f.n}__${l}`, `${f.n}·${l}`, f.wides.has(l));
-  for (const [n, k] of arrays) { raw(`.var v_${n}, ${k}`); names.set(`v_${n}`, n); }
+  for (const [n, k] of arrays) {
+    const big = wideArrays.has(n);
+    raw(`.var v_${n}, ${big ? k * 2 : k}`);
+    names.set(`v_${n}`, n);
+    if (big) wide.add(`v_${n}`);
+  }
   for (const [t, n] of temps) raw(`.var ${t}${n > 1 ? `, ${n}` : ''}`);
   if (datas.size || strings.size) raw('.data');
   for (const [n, d] of datas) {

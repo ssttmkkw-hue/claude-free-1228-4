@@ -26,8 +26,10 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
   const editReg = (i: number) => {
     if (app.running) return toast('请先暂停再修改寄存器');
     const s = prompt(`R${i} 的新值（0–255，可写 0x1F）`, String(app.machine.cpu.r[i]));
-    const n = s === null ? NaN : Number(s);
-    if (Number.isInteger(n)) { app.machine.cpu.r[i] = n; app.history.mark(); refresh(); }
+    if (s === null) return;
+    const n = s.trim() ? Number(s) : NaN;
+    if (!Number.isInteger(n) || n < 0 || n > 255) return toast('请输入 0–255 之间的整数', true);
+    { app.machine.cpu.r[i] = n; app.history.mark(); refresh(); }
   };
 
   const addr = h('input', { class: 'addr', 'aria-label': '内存地址', value: 'D000', maxlength: '6', size: '6', onchange: () => {
@@ -74,8 +76,9 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
   memEl.addEventListener('wheel', (e) => { e.preventDefault(); setBase(base + Math.sign(e.deltaY) * COLS * 4); }, { passive: false });
   const editMem = (a: number) => {
     const s = prompt(`地址 0x${hex(a, 4)} 的新值（十六进制）`, hex(app.machine.mem[a]));
-    const n = s === null ? NaN : parseInt(s, 16);
-    if (Number.isNaN(n)) return;
+    if (s === null) return;
+    if (!/^\s*(0x|\$)?[\da-f]{1,2}\s*$/i.test(s)) return toast('请输入 00–FF 之间的十六进制数', true);
+    const n = parseInt(s.replace('$', ''), 16);
     app.machine.write(a, n);
     app.history.mark();
     app.redraw();

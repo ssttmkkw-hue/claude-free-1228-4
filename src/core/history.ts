@@ -83,6 +83,25 @@ export class History {
     return this.replay(m, k, () => m.frame >= frame, true);
   }
 
+  /**
+   * 依次重演 from 到 to 帧，每到一帧就调用 each（此时画面是上一帧画完的样子）。
+   * 应传入另一台机器，正在运行的那台不受影响。
+   */
+  play(m: Machine, from: number, to: number, each: (frame: number) => void) {
+    if (this.seek(m, from) === null) return;
+    each(from);
+    for (let f = from + 1; f <= to; f++) {
+      // 中途存过快照就从快照接着走：外界的修改（如编辑精灵）只记录在快照里
+      const k = this.keys.findLast((s) => s.frame === f - 1);
+      if (k) m.restore(k);
+      const i = this.inputs.get(f - 1);
+      if (!i) return;
+      m.setInput(i[0], i[1]);
+      while (m.frame < f) m.runFrame();
+      each(f);
+    }
+  }
+
   /** 倒退一条指令 */
   stepBack(m: Machine): number | null {
     const target = m.icount - 1;

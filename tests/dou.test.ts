@@ -178,6 +178,58 @@ s = 700
   it('没有大变量的程序，不会多出 16 位代码', () => expect(compileDou('变量 a = 3\n写数(0, 0, a * a, 1)').asm).not.toMatch(/P0|大/));
 });
 
+describe('豆语：大数组', () => {
+  const big = (r: ReturnType<typeof exec>, n: string, i: number) => {
+    const s = r.r.symbols.get(n)!;
+    return r.m.mem[s.value + i] | (r.m.mem[s.value + s.size! / 2 + i] << 8);
+  };
+  it('读写、复合赋值、常数与变量编号', () => {
+    const r = exec(`大数组 a[5], b[3]
+数组 小[3]
+大变量 s
+变量 k = 2, c = 200
+a[0] = 1000
+a[k] = a[0] * 3
+a[k + 2] = a[k] + a[0] / 256
+a[4] += 60000
+b[2] = c + c
+b[k - 1] = 0 - 90
+小[1] = a[0]
+s = b[1] + 100
+变量 低 = a[2]
+从 i = 0 到 4 { s += a[i] }`);
+    expect([0, 1, 2, 3, 4].map((i) => big(r, 'a', i))).toEqual([1000, 0, 3000, 0, 63003]);
+    expect([0, 1, 2].map((i) => big(r, 'b', i))).toEqual([0, 65446, 400]);
+    expect([r.at('小', 0), r.at('小', 1), r.at('小', 2), r.v('低')]).toEqual([0, 1000 & 255, 0, 3000 & 255]);
+    expect(r.w('s')).toBe((10 + 1000 + 3000 + 63003) & 0xffff);
+  });
+  it('256 格不会越界，也不会互相覆盖', () => {
+    const r = exec('大数组 a[256]\n变量 尾 = 7\n从 i = 0 到 255 { a[i] = i * 257 }', 60);
+    for (const i of [0, 1, 127, 128, 255]) expect(big(r, 'a', i)).toBe(i * 257);
+    expect(r.v('尾')).toBe(7);
+  });
+  it('比较、条件、参数、返回值、写数', () => {
+    const r = exec(`大数组 a[2]
+变量 n, i = 1
+大变量 t
+函数 取(大变量 v) { 返回 v }
+函数 第(k) { 返回 a[k] }
+a[1] = 256
+如果 a[i] { n += 1 }
+如果 a[i] > 255 且 a[0] < a[1] { n += 2 }
+t = 取(a[1]) + 第(i)
+a[i] = 第(i) + 第(1)
+写数(0, 0, a[i], 1)`);
+    expect([r.v('n'), r.w('t'), big(r, 'a', 1), r.m.mem[0xc610]]).toEqual([3, 512, 512, 12]);
+  });
+  it('报错', () => {
+    expect(err('大数组 a[3]\na[3] = 1')).toMatch(/编号应在 0 到 2/);
+    expect(err('大数组 a[300]')).toMatch(/1 到 256/);
+    expect(err('大数组 a')).toMatch(/大数组 名字\[个数\]/);
+    expect(err('循环 { 大数组 a[3] }')).toMatch(/最外层/);
+  });
+});
+
 describe('豆语：内置函数', () => {
   it('存档与读档', () => {
     const { m, v } = exec('变量 i = 3\n存档(0, 77)\n存档(i, 88)\n存档(i + 64, 读档(i) + 1)\n变量 a = 读档(0), b = 读档(i)');

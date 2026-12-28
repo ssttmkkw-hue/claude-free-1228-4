@@ -345,7 +345,44 @@ await check('图片卡带往返', async () => {
   await page.waitForTimeout(500);
   return (await state(() => window.tofu.cart.source)) === src;
 });
+await check('动图：导出最近 5 秒，浏览器能打开', async () => {
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('烟花', { exact: true }).click();
+  await page.waitForTimeout(2500);
+  const [d] = await Promise.all([page.waitForEvent('download'), menu('动图')]);
+  await d.saveAs(shots + 'clip.gif');
+  const bytes = readFileSync(shots + 'clip.gif');
+  const size = await page.evaluate(async (b) => { const i = new Image(); i.src = 'data:image/gif;base64,' + b; await i.decode(); return i.width + 'x' + i.height; }, bytes.toString('base64'));
+  console.log(`    ${Math.round(bytes.length / 1024)} KB`);
+  return size === '384x384' && state(() => window.tofu.running);
+});
+await check('豆语「越过」不进入函数', async () => {
+  await tab('卡带架');
+  await page.getByRole('button', { name: '新建豆语卡带' }).click();
+  await code('变量 x\n函数 f() {\n  x += 1\n}\n// 断点打在注释上\nf()\nx = 9\n循环 { 等待 }\n');
+  await page.waitForTimeout(400);
+  await page.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^5$/ }).click();
+  await page.keyboard.press('Control+Enter');
+  await page.waitForTimeout(200);
+  const line = () => state(() => window.tofu.running ? '运行中' : window.tofu.loaded.addrLine.get(window.tofu.machine.cpu.pc));
+  const a = await line();
+  await page.keyboard.press('F11');
+  const b = await line();
+  if (a !== 6 || b !== 7) throw new Error(a + ' → ' + b);
+});
+await check('保存失败时，换卡带前会先询问', async () => {
+  await code('停机 // 别丢了我');
+  await state(() => { window.realSet = Storage.prototype.setItem; window.realAsk = window.confirm; window.confirm = () => false; Storage.prototype.setItem = () => { throw new Error('满了'); }; });
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('星空', { exact: true }).click();
+  const kept = await state(() => { Storage.prototype.setItem = window.realSet; window.confirm = window.realAsk; return window.tofu.cart.source; });
+  await page.locator('.library .shelf').first().getByText('星空', { exact: true }).click();
+  return kept === '停机 // 别丢了我' && state(() => window.tofu.cart.name === '星空');
+});
 await check('单文件网页可独立运行', async () => {
+  // 先存成自己的卡带，才能验证播放器不会动它
+  const current = await state(() => { window.tofu.touch(); window.tofu.flushSave(); return localStorage.getItem('tofu8:current'); });
+  if (!current) throw new Error('没有存成当前卡带');
   const [d] = await Promise.all([page.waitForEvent('download'), menu('单文件网页')]);
   await d.saveAs(shots + 'player.html');
   const p = await ctx.newPage();
@@ -362,9 +399,17 @@ await check('单文件网页可独立运行', async () => {
   if ((await p.evaluate(() => window.tofu.machine.frame)) >= f) throw new Error('没有重新开始');
   await p.waitForTimeout(400);
   const ok = await p.evaluate(() => window.tofu.running && window.tofu.machine.frame > 10);
-  if ((await p.evaluate(() => localStorage.getItem('tofu8:current'))) === null) throw new Error('播放器清掉了工作室的当前卡带');
+  if ((await p.evaluate(() => localStorage.getItem('tofu8:current'))) !== current) throw new Error('播放器清掉了工作室的当前卡带');
   await p.close();
   return ok;
+});
+await check('单文件网页拖回来能继续编辑', async () => {
+  const src = await state(() => window.tofu.cart.source);
+  await tab('代码');
+  await code('HLT');
+  await page.locator('input[type=file]').first().setInputFiles(shots + 'player.html');
+  await page.waitForTimeout(300);
+  return (await state(() => window.tofu.cart.source)) === src;
 });
 await tab('代码');
 await check('刷新后自动恢复', async () => {

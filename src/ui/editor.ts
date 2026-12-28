@@ -140,8 +140,12 @@ const pcField = StateField.define<DecorationSet>({
 /** 变量在内存中的值：大变量是一个 16 位数，数组列出开头几个 */
 export function varText(s: AsmSymbol): string {
   const { mem } = app.machine;
-  if (s.wide) return String(mem[s.value] | (mem[s.value + 1] << 8));
   const n = s.size ?? 1;
+  if (s.wide) {
+    // 大变量就是只有一格的大数组：低字节在前半，高字节在后半
+    const k = n / 2;
+    return Array.from({ length: Math.min(k, 4) }, (_, i) => mem[s.value + i] | (mem[s.value + k + i] << 8)).join(' ') + (k > 4 ? ' …' : '');
+  }
   return [...mem.subarray(s.value, s.value + Math.min(n, 4))].join(' ') + (n > 4 ? ' …' : '');
 }
 
@@ -164,13 +168,15 @@ export function explainWord(word: string): HTMLElement | null {
     const v = up[0] === 'R' ? cpu.r[n] : cpu.pair(n);
     return h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, up), up[0] === 'R' ? ' 8 位寄存器' : ` 寄存器对 = R${n * 2 + 1}:R${n * 2}`), h('p', null, `当前值：${v}（0x${hex(v, up[0] === 'R' ? 2 : 4)}）`));
   }
+  const mac = app.build.macros.get(word);
+  if (mac) return h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, word), ` 宏　${mac.params.join(', ')}`), h('p', null, `定义在第 ${mac.line} 行，展开成 ${mac.body.length} 行代码`));
   return explainName(word);
 }
 function explainName(word: string, sym = app.build.symbols.get(word)): HTMLElement | null {
   const hw = HW_BY_NAME.get(word);
   if (hw) return h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, word), ` ${hw.group}`), h('p', null, hw.desc), h('div', { class: 'tip-foot' }, `值：${hw.value > 255 ? '0x' + hex(hw.value, 4) : hw.value}`));
   if (sym) {
-    const kids = [h('div', { class: 'tip-title' }, h('b', null, word), sym.wide ? ' 大变量' : { label: ' 标签', const: ' 常量', var: (sym.size ?? 1) > 1 ? ` 数组，${sym.size} 字节` : ' 变量' }[sym.kind]), h('p', null, sym.kind === 'const' ? `值：${sym.value}` : `地址：0x${hex(sym.value, 4)}，定义在第 ${sym.line} 行`)];
+    const kids = [h('div', { class: 'tip-title' }, h('b', null, word), sym.wide ? (sym.size! > 2 ? ` 大数组，${sym.size! / 2} 格` : ' 大变量') : { label: ' 标签', const: ' 常量', var: (sym.size ?? 1) > 1 ? ` 数组，${sym.size} 字节` : ' 变量' }[sym.kind]), h('p', null, sym.kind === 'const' ? `值：${sym.value}` : `地址：0x${hex(sym.value, 4)}，定义在第 ${sym.line} 行`)];
     if (sym.kind === 'var') kids.push(h('div', { class: 'tip-foot' }, `内存中的值：${varText(sym)}`));
     return h('div', { class: 'tip' }, kids);
   }
@@ -200,7 +206,10 @@ const asmComplete: CompletionSource = (c) => {
   return {
     from: w.from,
     options: start
-      ? MNEMONICS.map((m) => ({ label: lower ? m.toLowerCase() : m, detail: MN_INFO[m].title, type: 'keyword', info: () => explainWord(m) }))
+      ? [
+          ...[...app.build.macros].map(([n, m]) => ({ label: n, detail: m.params.join(', ') || '宏', type: 'function', boost: 1, info: () => explainWord(n) })),
+          ...MNEMONICS.map((m) => ({ label: lower ? m.toLowerCase() : m, detail: MN_INFO[m].title, type: 'keyword', info: () => explainWord(m) })),
+        ]
       : [
           ...[...app.build.symbols.values()].filter((s) => !s.name.includes('.')).map((s) => ({ label: s.name, detail: s.kind === 'const' ? String(s.value) : '', type: 'variable', boost: 1 })),
           ...HW.map((x) => ({ label: x.name, detail: x.desc.slice(0, 22), type: 'constant' })),

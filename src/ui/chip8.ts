@@ -50,8 +50,7 @@ export function createChip8(): { el: HTMLElement; open(f: File): Promise<void> }
     btn.textContent = '继续';
   };
   const open = async (f: File) => {
-    help.textContent = `正在运行 ${f.name}。如果画面不对，试试切换兼容模式。`;
-    load(new Uint8Array(await f.arrayBuffer()));
+    if (load(new Uint8Array(await f.arrayBuffer()))) help.textContent = `正在运行 ${f.name}。如果画面不对，试试切换兼容模式。`;
   };
   const load = (r: Uint8Array) => {
     try {
@@ -59,8 +58,10 @@ export function createChip8(): { el: HTMLElement; open(f: File): Promise<void> }
       vm.load(r);
       rom = r;
       start();
+      return true;
     } catch (e) {
       toast((e as Error).message, true);
+      return false;
     }
   };
   const btn = h('button', { onclick: () => (on ? stop() : start()) }, '开始');

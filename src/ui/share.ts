@@ -1,5 +1,7 @@
 /** 分享：PNG 卡带、单文件网页、截图 */
 import { decodeFile, encodeCart, encodeShelf, type Cart } from '../core/cart';
+import { encodeGif } from '../core/gif';
+import { Machine } from '../core/machine';
 import { hide, pixelsNeeded, reveal } from '../core/stego';
 import { app } from './app';
 import { download, esc, h, toast } from './dom';
@@ -28,6 +30,24 @@ const save = (cv: HTMLCanvasElement, name: string) => cv.toBlob((b) => b && down
 
 export const exportShot = () => save(screenCanvas(4), `${fileName(app.cart)}-截图.png`);
 
+/** 从时间倒流的记录里取出最近几秒，重演一遍录成动图；每 3 帧取 1 帧，即每秒 20 张 */
+export function exportGif(seconds = 5) {
+  const { history, machine } = app;
+  // 倒流到过去时，录的是眼前这一刻之前的画面
+  const to = Math.min(history.end, machine.frame);
+  const from = Math.max(history.start, to - seconds * 60);
+  if (!app.started || to - from < 3) return toast('先运行一会儿，再导出动图');
+  toast('正在生成动图…');
+  // 让提示先显示出来，再开始计算
+  setTimeout(() => {
+    const frames: Uint8ClampedArray[] = [];
+    const m = new Machine();
+    history.play(m, from, to, (f) => { if ((to - f) % 3 === 0) frames.push(m.screen.slice()); });
+    download(`${fileName(app.cart)}.gif`, encodeGif(frames, 128, 128, 5, 3) as BlobPart, 'image/gif');
+    toast(`已导出 ${(frames.length / 20).toFixed(1)} 秒动图`);
+  }, 30);
+}
+
 export async function exportPng(cart: Cart) {
   const data = await pipe(new TextEncoder().encode(encodeCart(cart)), new CompressionStream('deflate-raw'));
   const W = 320;
@@ -52,10 +72,17 @@ export async function exportPng(cart: Cart) {
   save(cv, `${fileName(cart)}.png`);
 }
 
-/** 读取卡带文件、图片卡带或整架备份 */
+/** 读取卡带文件、图片卡带、单文件网页或整架备份 */
 export async function readCarts(f: File): Promise<Cart[]> {
   if (f.size > 3e7) throw new Error('文件太大，不像是卡带');
-  if (!/\.png$/i.test(f.name) && f.type !== 'image/png') return decodeFile(await f.text());
+  if (!/\.png$/i.test(f.name) && f.type !== 'image/png') {
+    const text = await f.text();
+    if (!/\.html?$/i.test(f.name)) return decodeFile(text);
+    // 导出的单文件网页里带着完整卡带，可以拆开继续改
+    const m = /<script>window\.TOFU_CART = (".*")<\/script>/.exec(text);
+    if (!m) throw new Error('这个网页不是豆腐机导出的游戏');
+    return decodeFile(JSON.parse(m[1]) as string);
+  }
   const bmp = await createImageBitmap(f, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }).catch(() => { throw new Error('图片无法读取'); });
   const cv = h('canvas', { width: bmp.width, height: bmp.height });
   const c = cv.getContext('2d', { willReadFrequently: true })!;

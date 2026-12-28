@@ -9,7 +9,7 @@ import { h, toast } from './dom';
 import { CodeEditor } from './editor';
 import { createHeat } from './heat';
 import { createLibrary, createManual, createTutorial } from './panes';
-import { exportCart, exportHtml, exportPng, exportShot, readCarts } from './share';
+import { exportCart, exportGif, exportHtml, exportPng, exportShot, readCarts } from './share';
 import { createMap } from './map';
 import { createMusic } from './music';
 import { createSprites } from './sprites';
@@ -38,7 +38,7 @@ function startStudio() {
 const con = createConsole();
 
 // —— 打开与导入 ——
-const file = h('input', { type: 'file', accept: '.tofu,.json,.png,.ch8,.c8', multiple: true, hidden: true, onchange: () => { void importFiles([...file.files ?? []]); file.value = ''; } });
+const file = h('input', { type: 'file', accept: '.tofu,.json,.png,.html,.ch8,.c8', multiple: true, hidden: true, onchange: () => { void importFiles([...file.files ?? []]); file.value = ''; } });
 async function importFiles(list: File[]) {
   if (!list.length) return;
   const rom = list.find((f) => /\.(ch8|c8)$/i.test(f.name));
@@ -49,7 +49,7 @@ async function importFiles(list: File[]) {
   try {
     const carts = (await Promise.all(list.map(readCarts))).flat();
     if (carts.length === 1) {
-      app.open(carts[0], null);
+      if (!app.open(carts[0], null)) return;
       app.touch(); // 导入后立即收进卡带架
       toast(`已导入「${carts[0].name}」`);
       return show('code');
@@ -73,19 +73,20 @@ async function importFiles(list: File[]) {
   app.emit('saved');
 }
 const openCart = (c: Cart, slot: string | null, run: boolean) => {
-  app.open(c, slot);
+  if (!app.open(c, slot)) return;
   show('code');
   if (run) { app.run(); con.focus(); }
 };
 
 // —— 顶栏 ——
-const name = h('input', { class: 'cart-name', 'aria-label': '卡带名字', maxlength: '40', oninput: () => { app.cart.name = name.value; app.touch(); } });
+const name = h('input', { class: 'cart-name', 'aria-label': '卡带名字', maxlength: '40', oninput: () => { app.touch(); app.cart.name = name.value; } });
 const runBtn = h('button', { class: 'primary', title: 'Ctrl+回车', onclick: () => { app.run(); if (app.running) con.focus(); } }, '▶ 运行');
 const pauseBtn = h('button', { title: 'F8', onclick: () => app.toggle() }, '暂停');
 const exportMenu = h('details', { class: 'menu' }, h('summary', null, '导出'), h('div', null, ([
   ['卡带文件', '.tofu，可再次编辑', () => exportCart(app.cart)],
   ['图片卡带', 'PNG 封面里藏着整个程序', () => exportPng(app.cart).catch((e: Error) => toast('导出失败：' + e.message, true))],
   ['单文件网页', '发给朋友，双击就能玩', () => exportHtml(app.cart)],
+  ['动图', 'GIF，最近 5 秒的画面', () => exportGif()],
   ['画面截图', '512×512 PNG', () => exportShot()],
 ] as const).map(([t, d, f]) => h('button', { onclick: () => { exportMenu.open = false; void f(); } }, h('b', null, t), h('span', null, d)))));
 addEventListener('pointerdown', (e) => { if (!exportMenu.contains(e.target as Node)) exportMenu.open = false; });
@@ -95,7 +96,7 @@ const header = h('header', null,
   name,
   h('div', { class: 'group' }, runBtn, pauseBtn,
     h('button', { title: 'F10：汇编执行一条指令，豆语执行一行', onclick: () => step() }, '单步'),
-    h('button', { title: 'F11 或 Shift+F10：把整个 CALL 当作一步', onclick: () => app.stepOver() }, '越过'),
+    h('button', { title: 'F11 或 Shift+F10：不进入函数：汇编把整个 CALL 当作一步，豆语走完整行', onclick: () => app.stepOver() }, '越过'),
     h('button', { title: '运行到下一帧', onclick: () => app.stepFrame() }, '下一帧')),
   h('div', { class: 'group end' }, muteButton(), h('button', { onclick: () => file.click() }, '导入'), exportMenu, file));
 
@@ -141,7 +142,7 @@ const panes: Record<string, { title: string; el: HTMLElement }> = {
   sprite: { title: '精灵', el: createSprites() },
   map: { title: '地图', el: createMap() },
   music: { title: '音乐', el: createMusic() },
-  learn: { title: '教程', el: createTutorial((c) => { app.open(c, null); app.run(); con.focus(); }) },
+  learn: { title: '教程', el: createTutorial((c) => { if (app.open(c, null)) { app.run(); con.focus(); } }) },
   shelf: { title: '卡带架', el: createLibrary(openCart, () => file.click()) },
   heat: { title: '热力图', el: createHeat((n) => { show('code'); editor.goto(n); }) },
   chip8: { title: 'CHIP-8', el: chip8.el },
