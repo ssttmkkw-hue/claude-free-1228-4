@@ -115,6 +115,10 @@ export function createConsole(player = false): { el: HTMLElement; focus(): void;
     toast('存档已清除');
   } }, '清除存档');
 
+  // 单文件网页没有顶栏，暂停和重开放在屏幕下方
+  const pause = h('button', { hidden: true, onclick: () => { app.toggle(); if (app.running) cv.focus(); } });
+  const again = h('button', { hidden: true, onclick: () => { app.run(); cv.focus(); } }, '重新开始');
+
   const el = h('div', { class: 'shell' },
     h('div', { class: 'bezel' }, glass, h('div', { class: 'bezel-foot' }, led, status, h('span', { class: 'load', title: 'CPU 忙碌程度' }, load))),
     h('div', { class: 'brand' }, h('b', null, '豆腐机'), ' TOFU-8'),
@@ -123,7 +127,7 @@ export function createConsole(player = false): { el: HTMLElement; focus(): void;
       h('div', { class: 'pills' }, h('label', null, btn(128, 'pill', '', '选择'), '选择'), h('label', null, btn(64, 'pill', '', '开始'), '开始')),
       h('div', { class: 'ab' }, btn(32, 'b', 'B', 'B 键'), btn(16, 'a', 'A', 'A 键'))));
   look();
-  const wrap = h('div', { class: 'device' }, el, h('div', { class: 'extras' }, !player && time, h('div', { class: 'row looks' }, player && muteButton(), full, crt, skin, wipe)));
+  const wrap = h('div', { class: 'device' }, el, h('div', { class: 'extras' }, !player && time, h('div', { class: 'row looks' }, player && [pause, again], player && muteButton(), full, crt, skin, wipe)));
 
   let slow = 0;
   const paint = () => {
@@ -137,10 +141,14 @@ export function createConsole(player = false): { el: HTMLElement; focus(): void;
     const pct = Math.min(100, Math.round((m.busy / 81920) * 100));
     const s = !app.started ? '待机' : m.cpu.fault ? '出错停机' : m.cpu.halted ? '已停机' : app.running ? `${app.fps} 帧/秒　CPU ${pct}%` : `已暂停　第 ${m.frame} 帧　第 ${m.line} 行`;
     if (status.textContent !== s) status.textContent = s;
+    if (m.cpu.halted) pause.hidden = true;
     load.style.width = (app.running ? pct : 0) + '%';
   };
   const state = () => {
     start.hidden = app.started;
+    again.hidden = !app.started;
+    pause.hidden = !app.started || app.machine.cpu.halted;
+    pause.textContent = app.running ? '暂停' : '继续';
     led.classList.toggle('on', app.running);
     paint();
   };

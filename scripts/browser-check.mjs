@@ -61,9 +61,15 @@ await check('精灵修改实时进入机器', async () => {
   await shot('02-sprite');
   return before !== (await state(() => window.tofu.machine.mem.slice(0xa020, 0xa040).join()));
 });
-await check('撤销', async () => {
+await check('撤销与重做', async () => {
+  const tiles = () => state(() => window.tofu.machine.mem.slice(0xa020, 0xa040).join());
+  const drawn = await tiles();
   await page.getByRole('button', { name: '撤销' }).click();
-  return true;
+  const undone = await tiles();
+  await page.getByRole('button', { name: '重做' }).click();
+  const redone = await tiles();
+  await page.keyboard.press('Control+z');
+  return undone !== drawn && redone === drawn && (await tiles()) === undone;
 });
 
 await tab('卡带架');
@@ -119,6 +125,13 @@ await check('CHIP-8 运行', async () => {
   await page.waitForTimeout(200);
   await shot('17-chip8');
   return a !== (await page.locator('.c8 .heat-info').textContent());
+});
+await check('拖入 .ch8 文件', async () => {
+  await tab('代码');
+  const dt = await page.evaluateHandle(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array([0x60, 0x2a, 0x12, 0x02])], '小程序.ch8')); return d; });
+  await page.dispatchEvent('body', 'drop', { dataTransfer: dt });
+  await page.waitForTimeout(300);
+  return (await page.locator('.c8').textContent()).includes('小程序.ch8') && (await page.locator('.c8 .heat-info').textContent()).includes('V 2A');
 });
 await tab('手册');
 await shot('05-manual');
@@ -192,6 +205,45 @@ await check('豆语：对照汇编与按行单步', async () => {
   const b = await line();
   if (a === b) throw new Error('单步没有前进');
   return n >= 2;
+});
+await check('大变量：调试器与悬停显示 16 位的值', async () => {
+  await tab('卡带架');
+  await page.getByRole('button', { name: '新建豆语卡带' }).click();
+  await code('大变量 add = 1000\n数组 表[6]\n函数 f(n) {\n  返回 n\n}\nadd += f(234)\n停机\n');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Control+Enter');
+  await page.waitForTimeout(200);
+  await state(() => window.tofu.stop());
+  const vars = await page.locator('.vars').textContent();
+  if (!vars.includes('add1234') || !vars.includes('表0 0 0 0 …')) throw new Error(vars);
+  await page.locator('.cm-line').first().getByText('add').hover();
+  await page.waitForSelector('.tip', { timeout: 2000 });
+  const tip = await page.locator('.tip').textContent();
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(400);
+  await page.locator('.cm-line').nth(3).getByText('n', { exact: false }).last().hover();
+  await page.waitForTimeout(500);
+  if (!tip.includes('大变量') || !tip.includes('1234')) throw new Error(tip);
+});
+await check('保存失败会如实提示，之后能补存', async () => {
+  await code('停机 // 一');
+  await state(() => { window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('满了'); }; });
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(100);
+  const bad = await page.locator('.toast').textContent();
+  await state(() => { Storage.prototype.setItem = window.realSet; });
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(100);
+  const good = await page.locator('.toast').textContent();
+  const kept = await state(() => localStorage.getItem('tofu8:cart:' + window.tofu.slot).includes('停机 // 一'));
+  if (!bad.includes('失败') || !good.includes('已保存') || !kept) throw new Error(bad + ' / ' + good);
+});
+await check('换卡带后不再停在旧的监视点', async () => {
+  await state(() => window.tofu.machine.watch.add(0xd000));
+  await tab('卡带架');
+  await page.locator('.library .shelf').first().getByText('砸豆腐', { exact: true }).click();
+  await page.waitForTimeout(300);
+  return state(() => window.tofu.running && window.tofu.machine.watch.size === 0);
 });
 await check('豆语自动缩进', async () => {
   await code('');
@@ -302,6 +354,13 @@ await check('单文件网页可独立运行', async () => {
   await p.locator('.cover').click();
   await p.waitForTimeout(500);
   await p.screenshot({ path: shots + '13-player.png' });
+  await p.getByRole('button', { name: '暂停' }).click();
+  if (await p.evaluate(() => window.tofu.running)) throw new Error('播放器没有暂停');
+  await p.getByRole('button', { name: '继续' }).click();
+  const f = await p.evaluate(() => window.tofu.machine.frame);
+  await p.getByRole('button', { name: '重新开始' }).click();
+  if ((await p.evaluate(() => window.tofu.machine.frame)) >= f) throw new Error('没有重新开始');
+  await p.waitForTimeout(400);
   const ok = await p.evaluate(() => window.tofu.running && window.tofu.machine.frame > 10);
   if ((await p.evaluate(() => localStorage.getItem('tofu8:current'))) === null) throw new Error('播放器清掉了工作室的当前卡带');
   await p.close();

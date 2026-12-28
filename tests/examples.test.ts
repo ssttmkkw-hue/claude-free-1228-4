@@ -7,6 +7,31 @@ import { EXAMPLES } from '../src/content/examples';
 import { LESSONS } from '../src/content/lessons';
 import { getPixel } from '../src/core/video';
 
+it('砸豆腐：自动接球能过关，分数超过 255，输光后记录最高分', () => {
+  const cart = EXAMPLES.find((e) => e.id === 'brick')!.cart;
+  const r = compileCart(cart);
+  const m = new Machine();
+  m.load(toRom(cart, r.chunks));
+  const at = (n: string) => r.symbols.get(n)!.value;
+  const v = (n: string) => m.mem[at(n)], w = (n: string) => m.mem[at(n)] | (m.mem[at(n) + 1] << 8);
+  let slowest = 0;
+  for (let f = 0; f < 20000 && v('关') < 1; f++) {
+    // 接球点轮流变化，免得球一直走同一条路
+    const aim = (w('球X') >> 8) - 4 - ((f >> 7) * 5) % 17;
+    m.setInput((v('板') > aim + 1 ? 4 : v('板') < aim - 1 ? 8 : 0) | (v('粘着') && f & 1 ? 16 : 0), 0);
+    expect(m.runFrame()).toBe('frame');
+    slowest = Math.max(slowest, m.busy);
+    expect(w('球X') >> 8).toBeLessThanOrEqual(124);
+  }
+  expect(v('关')).toBe(1);
+  expect(w('分数')).toBeGreaterThan(400);
+  expect(slowest, '每帧都来得及算完').toBeLessThan(81920);
+  const left = [...m.mem.slice(at('砖'), at('砖') + 40)].reduce((a, b) => a + b);
+  expect(left).toBe(v('剩'));
+  for (let f = 0; f < 3000 && !m.saveRam()[1]; f++) { m.setInput(4 | (f & 1 ? 16 : 0), 0); m.runFrame(); }
+  expect(m.saveRam()[0] | (m.saveRam()[1] << 8)).toBe(w('分数'));
+}, 60000);
+
 const drive = (m: Machine, n: number) => {
   for (let f = 0; f < n; f++) {
     // 伪随机但固定的按键序列

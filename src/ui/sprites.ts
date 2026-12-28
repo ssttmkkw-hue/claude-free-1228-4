@@ -3,6 +3,7 @@ import { MEM, PALETTE_HEX, PALETTE_NAMES } from '../core/hw';
 import { hex } from '../core/cpu';
 import { app } from './app';
 import { h, toast } from './dom';
+import { createUndo } from './undo';
 
 const css = PALETTE_HEX.map((c) => '#' + c);
 const rgba = PALETTE_HEX.map((c) => parseInt(c.slice(4) + c.slice(2, 4) + c.slice(0, 2), 16) | 0xff000000);
@@ -27,7 +28,6 @@ export function createSprites(): HTMLElement {
   let cur = 1, color = 1, size = 8;
   let tool: 'pen' | 'fill' | 'pick' = 'pen';
   let clip: number[] | null = null;
-  let undo: Uint8Array[] = [];
   const big = h('canvas', { width: BIG, height: BIG, class: 'big-tile', 'aria-label': '图案放大编辑区' });
   const sheet = h('canvas', { width: 128, height: 128, class: 'sheet', 'aria-label': '图案表，点击选择' });
   const mark = h('div', { class: 'sheet-mark' });
@@ -68,16 +68,8 @@ export function createSprites(): HTMLElement {
   };
   const changed = () => { draw(); app.redraw(); };
 
-  const snap = () => {
-    undo.push(app.cart.tiles.slice());
-    if (undo.length > 60) undo.shift();
-  };
-  const doUndo = () => {
-    const u = undo.pop();
-    if (!u) return toast('没有可以撤销的操作');
-    u.forEach((v, i) => app.poke('tiles', i, v));
-    changed();
-  };
+  const undo = createUndo('tiles', (i, v) => app.poke('tiles', i, v), changed);
+  const { snap } = undo;
   const act = (f: () => void) => () => { snap(); f(); changed(); };
   const transform = (f: (x: number, y: number) => [number, number]) => act(() => {
     const a = grab();
@@ -146,7 +138,7 @@ export function createSprites(): HTMLElement {
 
   const el = h('section', { class: 'pane sprites', tabindex: '-1' },
     h('div', { class: 'spr-edit' },
-      h('div', { class: 'row' }, h('span', { class: 'seg' }, tools.map((x) => x.el)), h('span', { class: 'seg' }, sizes.map((s) => s.el)), h('button', { onclick: doUndo }, '撤销')),
+      h('div', { class: 'row' }, h('span', { class: 'seg' }, tools.map((x) => x.el)), h('span', { class: 'seg' }, sizes.map((s) => s.el))),
       big,
       h('div', { class: 'swatches' }, swatches),
       h('div', { class: 'row' },
@@ -157,11 +149,11 @@ export function createSprites(): HTMLElement {
       h('div', { class: 'row' },
         h('button', { onclick: () => { clip = grab(); toast('已复制图案'); } }, '复制'),
         h('button', { onclick: () => (clip && clip.length === size * size ? act(() => paste(clip!))() : toast('先复制一个同样大小的图案')) }, '粘贴'),
-        h('button', { onclick: act(() => paste(new Array(size * size).fill(0))) }, '清空'))),
+        h('button', { onclick: act(() => paste(new Array(size * size).fill(0))) }, '清空'), undo.buttons())),
     h('div', { class: 'spr-sheet' }, h('div', { class: 'row' }, label), h('div', { class: 'sheet-wrap' }, sheet, mark), note,
       h('p', { class: 'hint' }, '左键画，右键擦，Alt 点击取色。精灵和图块共用这 256 个图案，程序运行时修改会立刻出现在画面上。16×16 模式对应属性 SPR_BIG。')));
-  el.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); doUndo(); } });
-  app.on('cart', () => { undo = []; draw(); });
+  el.addEventListener('keydown', (e) => { undo.key(e); });
+  app.on('cart', () => { undo.clear(); draw(); });
   app.on('build', draw);
   return el;
 }

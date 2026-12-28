@@ -38,9 +38,14 @@ function startStudio() {
 const con = createConsole();
 
 // —— 打开与导入 ——
-const file = h('input', { type: 'file', accept: '.tofu,.json,.png', multiple: true, hidden: true, onchange: () => { void importFiles([...file.files ?? []]); file.value = ''; } });
+const file = h('input', { type: 'file', accept: '.tofu,.json,.png,.ch8,.c8', multiple: true, hidden: true, onchange: () => { void importFiles([...file.files ?? []]); file.value = ''; } });
 async function importFiles(list: File[]) {
   if (!list.length) return;
+  const rom = list.find((f) => /\.(ch8|c8)$/i.test(f.name));
+  if (rom) {
+    show('chip8');
+    return chip8.open(rom);
+  }
   try {
     const carts = (await Promise.all(list.map(readCarts))).flat();
     if (carts.length === 1) {
@@ -130,6 +135,7 @@ const markAsm = (line: number) => {
 editor.onLine = markAsm;
 const goto = (n: number) => { show(tab === 'learn' ? 'learn' : 'code'); editor.goto(n); };
 
+const chip8 = createChip8();
 const panes: Record<string, { title: string; el: HTMLElement }> = {
   code: { title: '代码', el: codePane },
   sprite: { title: '精灵', el: createSprites() },
@@ -138,7 +144,7 @@ const panes: Record<string, { title: string; el: HTMLElement }> = {
   learn: { title: '教程', el: createTutorial((c) => { app.open(c, null); app.run(); con.focus(); }) },
   shelf: { title: '卡带架', el: createLibrary(openCart, () => file.click()) },
   heat: { title: '热力图', el: createHeat((n) => { show('code'); editor.goto(n); }) },
-  chip8: { title: 'CHIP-8', el: createChip8() },
+  chip8: { title: 'CHIP-8', el: chip8.el },
   manual: { title: '手册', el: createManual() },
 };
 let tab = '';
@@ -174,7 +180,10 @@ app.on('run', () => { pauseBtn.textContent = app.running ? '暂停' : '继续'; 
 addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key === 'Enter') { app.run(); if (app.running) con.focus(); }
-  else if (mod && e.key.toLowerCase() === 's') { app.flushSave(); toast('已保存在浏览器里（平时也会自动保存）'); }
+  else if (mod && e.key.toLowerCase() === 's') {
+    if (!app.slot) app.touch(); // 没改过的示例，明确要求保存时也收进卡带架
+    if (app.flushSave()) toast('已保存到「我的卡带」（平时也会自动保存）');
+  }
   else if (e.key === 'F8') app.toggle();
   else if ((e.key === 'F10' && e.shiftKey) || e.key === 'F11') app.stepOver();
   else if (e.key === 'F10') step();

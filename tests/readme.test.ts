@@ -1,9 +1,17 @@
 /// <reference types="vite/client" />
 import { expect, it } from 'vitest';
 import readme from '../README.md?raw';
+import { manual } from '../src/content/manual';
 import { compileCart } from '../src/core/build';
 
 it('README 里的豆语示例能编译', () => {
-  const code = /```\r?\n(变量[\s\S]*?)```/.exec(readme)![1];
-  expect(compileCart({ lang: 'dou', source: code }).errors).toEqual([]);
+  const all = [...readme.matchAll(/```\r?\n((?:大?变量)[\s\S]*?)```/g)];
+  expect(all.length).toBe(2);
+  for (const [, source] of all) expect(compileCart({ lang: 'dou', source }).errors).toEqual([]);
+});
+
+it('手册里的豆语示例能编译', () => {
+  const all = [...manual().matchAll(/```\n((?:大变量|常量 速度)[\s\S]*?)```/g)];
+  expect(all.length).toBe(2);
+  for (const [, source] of all) expect(compileCart({ lang: 'dou', source }).errors).toEqual([]);
 });

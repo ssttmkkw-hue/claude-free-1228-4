@@ -1,8 +1,8 @@
 /**
  * 豆语编译器：把中文小语言翻译成 TOFU-8 汇编。
  * 流程：词法 → 语法树 → 常量折叠 → 生成汇编文本（附行号对照表）。
- * 设计取舍：所有变量都是 0–255 的字节并静态分配，因此不支持递归，
- * 换来的是生成的汇编短小、直白，初学者能读懂。
+ * 设计取舍：变量静态分配，因此不支持递归，换来的是生成的汇编短小、直白，初学者能读懂。
+ * 平时按 8 位算；只有式子里出现「大变量」、或结果要存进大变量时，整个式子才改用 16 位。
  */
 import { suggest, type AsmIssue } from './asm';
 import { HWV } from './hw';
@@ -14,6 +14,8 @@ export interface DouResult {
   map: number[];
   /** 汇编变量名 → 豆语里的名字 */
   names: Map<string, string>;
+  /** 占两个字节的汇编变量名 */
+  wide: Set<string>;
 }
 
 interface Pos { line: number; col: number; len: number }
@@ -30,6 +32,7 @@ const dict = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Objec
 
 export const DOU_KEYWORDS = dict<string>({
   变量: '声明变量，例如：变量 x = 60, y。值的范围是 0–255，超出会绕回。函数里声明的变量只在函数内有效。',
+  大变量: '能装下 0–65535 的变量，占两个字节，适合分数和精细的坐标。例如：大变量 分数 = 0。式子里只要有大变量，整个式子都按 16 位计算。',
   常量: '给数字起名字，编译时就算好。例如：常量 速度 = 2',
   数组: '一排变量，例如：数组 星X[48]，用 星X[3] 访问，编号从 0 开始，最多 256 个。',
   数据: '只读的一串数或文字，例如：数据 高度表 = 3, 5, 8，也可以是 "TEXT"。',
@@ -64,7 +67,7 @@ export const DOU_BUILTINS = dict<Builtin>({
   圆圈: { args: ['x', 'y', '半径', '颜色'], doc: '空心圆' },
   盖章: { args: ['图案', 'x', 'y'], doc: '把 8×8 图案盖到位图上' },
   写字: { args: ['x', 'y', '文字', '颜色'], doc: '写一行字（英文、数字、符号）。文字可以是 "…" 或「数据」的名字' },
-  写数: { args: ['x', 'y', '数', '颜色'], doc: '把数字写成十进制' },
+  写数: { args: ['x', 'y', '数', '颜色'], doc: '把数字写成十进制，大变量也可以' },
   精灵: { args: ['编号', 'x', 'y', '图案', '属性'], doc: '设置第几号精灵的位置、图案和属性；属性 1 显示，0 隐藏，3 左右翻转' },
   图层: { args: ['开关'], doc: '1 位图 + 2 图块 + 4 精灵，相加即可' },
   滚动: { args: ['x', 'y'], doc: '滚动图块层' },
@@ -78,6 +81,8 @@ export const DOU_BUILTINS = dict<Builtin>({
   音乐: { args: ['开关'], doc: '1 从头播放「音乐」页里的曲子，0 停止' },
   存档: { args: ['编号', '值'], doc: '把一个数存进存档区，关掉网页也不会丢。编号 0–63，超出会绕回' },
   读档: { args: ['编号'], doc: '读出存档区里的数；从没存过则为 0', value: true },
+  存大数: { args: ['编号', '值'], doc: '把 0–65535 的数存进存档区，占用「编号」和「编号 + 1」两格' },
+  读大数: { args: ['编号'], doc: '读出用「存大数」存下的数，结果是 16 位', value: true },
 });
 export const DOU_CONSTS = dict<number>({ 上: 1, 下: 2, 左: 4, 右: 8, A键: 16, B键: 32, 开始键: 64, 选择键: 128, 真: 1, 假: 0 });
 
@@ -135,7 +140,8 @@ function lex(src: string, bad: (e: unknown) => void): Tok[] {
 
 // —— 语法树 ——
 type Expr = { p: Pos } & (
-  | { k: 'num'; v: number }
+  /** w：在 16 位式子里使用的值，仅当它与 v 不同时才有 */
+  | { k: 'num'; v: number; w?: number }
   | { k: 'str'; s: string }
   | { k: 'name'; n: string }
   | { k: 'idx'; n: string; i: Expr }
@@ -154,9 +160,10 @@ type Stmt = { p: Pos } & (
   | { k: 'break' | 'continue' | 'wait' | 'halt' }
   | { k: 'return'; e?: Expr }
 );
-interface Func { n: string; params: string[]; body: Stmt[]; p: Pos; locals: Set<string>; calls: Map<string, Pos> }
+interface Func { n: string; params: string[]; body: Stmt[]; p: Pos; locals: Set<string>; wides: Set<string>; calls: Map<string, Pos>; returns: Expr[]; wide?: boolean }
 
 const LEVELS = [['||', '或'], ['&&', '且'], ['|'], ['^'], ['&'], ['==', '!='], ['<', '>', '<=', '>='], ['<<', '>>'], ['+', '-'], ['*', '/', '%']];
+const LOGIC = ['==', '!=', '<', '>', '<=', '>=', '&&', '||'];
 const fold = (op: string, a: number, b: number): number => {
   switch (op) {
     case '+': return a + b;
@@ -185,12 +192,13 @@ export function compileDou(source: string): DouResult {
   const lines: string[] = [];
   const map: number[] = [0];
   const names = new Map<string, string>();
+  const wide = new Set<string>();
   const fail = (msg: string, p: Pos): never => { throw new DouError(msg, p); };
   const note = (e: unknown) => {
     if (!(e instanceof DouError)) throw e;
     errors.push({ line: e.pos.line, col: e.pos.col, len: Math.max(1, e.pos.len), msg: e.message });
   };
-  const result = (): DouResult => ({ asm: lines.join('\n') + '\n', errors: errors.sort((a, b) => a.line - b.line), map, names });
+  const result = (): DouResult => ({ asm: lines.join('\n') + '\n', errors: errors.sort((a, b) => a.line - b.line), map, names, wide });
 
   const toks = lex(source, note);
   if (errors.length) return result();
@@ -206,6 +214,8 @@ export function compileDou(source: string): DouResult {
 
   const consts = new Map<string, number>(Object.entries(DOU_CONSTS));
   const globals = new Set<string>();
+  /** 外层变量里的大变量 */
+  const wides = new Set<string>();
   const arrays = new Map<string, number>();
   const datas = new Map<string, { items: number[]; text: boolean }>();
   const funcs = new Map<string, Func>();
@@ -239,12 +249,12 @@ export function compileDou(source: string): DouResult {
     const p = cur();
     if (eat('-')) {
       const a = unary();
-      return a.k === 'num' ? { ...a, v: -a.v } : { k: 'un', op: '-', a, p };
+      return a.k === 'num' ? { k: 'num', v: -a.v, p: a.p } : { k: 'un', op: '-', a, p };
     }
     if (eat('!') || eat('非')) return { k: 'un', op: '!', a: unary(), p };
     if (eat('~')) {
       const a = unary();
-      return a.k === 'num' ? { ...a, v: ~a.v & 255 } : { k: 'un', op: '~', a, p };
+      return a.k === 'num' ? { ...a, v: ~a.v & 255, w: ~(a.w ?? a.v) & 0xffff } : { k: 'un', op: '~', a, p };
     }
     if (eat('(')) {
       const e = expr();
@@ -304,12 +314,13 @@ export function compileDou(source: string): DouResult {
     const p = cur();
     const s = p.t === 'id' ? p.s : '';
     switch (s) {
-      case '变量': {
+      case '变量': case '大变量': {
         i++;
         const list: { n: string; p: Pos; e?: Expr }[] = [];
         do {
-          const t = newName('变量', func ? func.locals : undefined);
+          const t = newName(s, func ? func.locals : undefined);
           (func ? func.locals : globals).add(t.s);
+          if (s === '大变量') (func ? func.wides : wides).add(t.s);
           list.push({ n: t.s, p: t, e: eat('=') ? expr() : undefined });
         } while (eat(','));
         endStmt();
@@ -357,6 +368,7 @@ export function compileDou(source: string): DouResult {
         if (!func) fail('「返回」只能写在函数里', p);
         const e = cur().t === 'nl' || is('}') ? undefined : expr();
         endStmt();
+        if (e) func!.returns.push(e);
         return { k: 'return', e, p };
       }
       case '常量': case '数组': case '数据': case '函数':
@@ -438,12 +450,14 @@ export function compileDou(source: string): DouResult {
         datas.set(t.s, { items, text });
       } else if (eat('函数')) {
         const t = newName('函数');
-        const f: Func = { n: t.s, params: [], body: [], p: t, locals: new Set(), calls: new Map() };
+        const f: Func = { n: t.s, params: [], body: [], p: t, locals: new Set(), wides: new Set(), calls: new Map(), returns: [] };
         need('(', '函数名后面应当是括号');
         if (!eat(')')) {
           do {
+            const big = eat('大变量');
             const a = newName('参数', f.locals);
             f.locals.add(a.s);
+            if (big) f.wides.add(a.s);
             f.params.push(a.s);
           } while (eat(','));
           need(')', '参数后面应当是右括号');
@@ -466,7 +480,7 @@ export function compileDou(source: string): DouResult {
   const emit = (s: string) => {
     // 刚存进去又立刻读出来：省掉读取
     // 只对变量这么做：硬件寄存器写进去和读出来未必一样
-    if (/^LD  R0, \[[vl]_/.test(s) && last === `ST  ${s.slice(8)}, R0`) return;
+    if (/^LD  [RP]0, \[[vl]_/.test(s) && last === `ST  ${s.slice(8)}, ${s.slice(4, 6)}`) return;
     lines.push('    ' + s);
     map.push(srcLine);
     last = s;
@@ -487,7 +501,8 @@ export function compileDou(source: string): DouResult {
   };
   const used = new Set<string>();
   const strings = new Map<string, string>();
-  const temps = new Set<string>();
+  /** 编译器自己用的变量 → 字节数 */
+  const temps = new Map<string, number>();
   let owner: Func | null = null;
   const loops: { brk: string; cont: string }[] = [];
 
@@ -499,7 +514,30 @@ export function compileDou(source: string): DouResult {
     if (funcs.has(n) || n in DOU_BUILTINS) return fail(`「${n}」是函数，调用时要加括号：${n}(…)`, p);
     return fail(`没有「${n}」这个变量${suggest(n, known()) || '，需要先用「变量」声明'}`, p);
   };
-  const byte = (v: number, p: Pos) => (v < -128 || v > 255 ? fail(`${v} 超出了一个字节的范围（0–255）`, p) : v & 255);
+  const byte = (v: number, p: Pos) => (v < -128 || v > 255 ? fail(`${v} 超出了一个字节的范围（0–255）${v > 255 && v < 65536 ? '，更大的数请用「大变量」' : ''}`, p) : v & 255);
+  const word = (e: Expr & { k: 'num' }) => {
+    const v = e.w ?? e.v;
+    return v < -32768 || v > 65535 ? fail(`${v} 超出了大变量的范围（0–65535）`, e.p) : v & 0xffff;
+  };
+  const wideName = (n: string, f = owner) => (f?.locals.has(n) ? f.wides.has(n) : globals.has(n) && wides.has(n));
+  /** 式子的结果是不是 16 位的 */
+  const isWide = (e: Expr, f = owner): boolean => {
+    switch (e.k) {
+      case 'name': return wideName(e.n, f);
+      case 'un': return e.op !== '!' && isWide(e.a, f);
+      case 'bin': return !LOGIC.includes(e.op) && (isWide(e.a, f) || isWide(e.b, f));
+      case 'call': {
+        const g = funcs.get(e.n);
+        if (!g) return e.n === '读大数';
+        if (g.wide === undefined) {
+          g.wide = false; // 先占位，遇到递归也不会绕圈；递归本身稍后报错
+          g.wide = g.returns.some((x) => isWide(x, g));
+        }
+        return g.wide;
+      }
+      default: return false;
+    }
+  };
   const table = (n: string, p: Pos): string => (arrays.has(n) ? `v_${n}` : datas.has(n) ? `d_${n}` : fail(globals.has(n) || owner?.locals.has(n) ? `「${n}」是单个变量，不能用方括号` : `没有「${n}」这个数组${suggest(n, [...arrays.keys(), ...datas.keys()])}`, p));
 
   /** 一条 LD/MOV 就能取得的值；返回放进寄存器 r 的指令 */
@@ -532,15 +570,17 @@ export function compileDou(source: string): DouResult {
     return { base: t, dyn: e.i };
   };
 
-  /** 求值，结果放在 R0。会改动其他寄存器。 */
+  /** 求值，结果放在 R0。会改动其他寄存器。16 位的式子只留下低字节。 */
   const value = (e: Expr): void => {
     const s = simple(e, 'R0');
     if (s) return emit(s);
+    if (isWide(e)) return wideValue(e);
     switch (e.k) {
       case 'str': return fail('文字只能用在「写字」里', e.p);
       case 'idx': {
         const l = location(e);
         if (!l.dyn) return emit(`LD  R0, [${l.base}]`);
+        if (e.n === '内存' && isWide(l.dyn)) { farAddress(l.dyn, l.base); return emit('LD  R0, [P0]'); }
         value(l.dyn);
         return emit(`LD  R0, [${l.base}+R0]`);
       }
@@ -550,7 +590,7 @@ export function compileDou(source: string): DouResult {
         value(e.a);
         return emit(e.op === '-' ? 'NEG R0' : 'NOT R0');
       case 'bin': {
-        if (['==', '!=', '<', '>', '<=', '>=', '&&', '||'].includes(e.op)) return bool(e);
+        if (LOGIC.includes(e.op)) return bool(e);
         let { a, b } = e;
         const { op } = e;
         if (a.k === 'num' && '+*&|^'.includes(op)) [a, b] = [b, a]; // 常数放右边，代码更短
@@ -585,6 +625,102 @@ export function compileDou(source: string): DouResult {
     emit('MOV R1, R0');
     emit('POP R0');
   };
+  /** 用大变量算出的地址，放进 P0 */
+  const farAddress = (dyn: Expr, base: string) => {
+    wideValue(dyn);
+    if (base !== '0') emit(`ADD P0, ${base}`);
+  };
+
+  /** 按 16 位求值，结果放在 P0（R0 是低字节） */
+  const wideValue = (e: Expr): void => {
+    if (e.k === 'num') return emit(`MOV P0, ${word(e)}`);
+    if (e.k === 'name' && wideName(e.n)) return emit(`LD  P0, [${slot(e.n, e.p)}]`);
+    if (e.k === 'call' && isWide(e)) return call(e, true);
+    if (e.k === 'un' && e.op !== '!') {
+      wideValue(e.a);
+      emit('NOT R0');
+      emit('NOT R1');
+      if (e.op === '-') emit('INC P0');
+      return;
+    }
+    if (e.k !== 'bin' || LOGIC.includes(e.op)) { value(e); return emit('MOV R1, 0'); }
+    let { a, b } = e;
+    const { op } = e;
+    if (a.k === 'num' && '+*&|^'.includes(op)) [a, b] = [b, a];
+    if (b.k === 'num') {
+      const v = word(b);
+      if ('/%'.includes(op) && !v) fail('除以了 0', b.p);
+      if (op === '+' || op === '-') { wideValue(a); return emit(`${op === '+' ? 'ADD' : 'SUB'} P0, ${v}`); }
+      if (op === '<<' || op === '>>') { wideValue(a); return shift(op, v); }
+      const sh = Math.log2(v);
+      if ('*/%'.includes(op) && Number.isInteger(sh)) {
+        wideValue(a);
+        if (op !== '%') return shift(op === '*' ? '<<' : '>>', sh);
+        return mask('AND', v - 1);
+      }
+      const bits = { '&': 'AND', '|': 'OR ', '^': 'XOR' }[op];
+      if (bits) { wideValue(a); return mask(bits, v); }
+    }
+    wideOperands(a, b);
+    switch (op) {
+      case '+': return emit('ADD P0, P1');
+      case '-': return emit('SUB P0, P1');
+      case '&': case '|': case '^': {
+        const m = { '&': 'AND', '|': 'OR ', '^': 'XOR' }[op];
+        emit(`${m} R0, R2`);
+        return emit(`${m} R1, R3`);
+      }
+    }
+    const lib = { '*': '大乘', '/': '大除', '%': '大除', '<<': '大左移', '>>': '大右移' }[op]!;
+    used.add(lib);
+    emit(`CALL lib_${lib}`);
+    if (op === '%') emit('MOV P0, P2');
+  };
+  const mask = (mn: string, v: number) => { emit(`${mn} R0, ${v & 255}`); emit(`${mn} R1, ${v >> 8}`); };
+  /** P0 移动固定的位数 */
+  const shift = (op: '<<' | '>>', n: number) => {
+    const [to, from, go, back] = op === '<<' ? ['R1', 'R0', 'SHL', 'SHR'] : ['R0', 'R1', 'SHR', 'SHL'];
+    if (!n) return;
+    if (n > 15) return emit('MOV P0, 0');
+    if (n > 7) {
+      emit(`MOV ${to}, ${from}`);
+      emit(`MOV ${from}, 0`);
+      if (n > 8) emit(`${go} ${to}, ${n - 8}`);
+      return;
+    }
+    emit(`${go} ${to}, ${n}`);
+    emit(`MOV R2, ${from}`);
+    emit(`${back} R2, ${8 - n}`);
+    emit(`OR  ${to}, R2`);
+    emit(`${go} ${from}, ${n}`);
+  };
+  /** 左值进 P0，右值进 P1 */
+  const wideOperands = (a: Expr, b: Expr) => {
+    if (b.k === 'num') { wideValue(a); return emit(`MOV P1, ${word(b)}`); }
+    if (b.k === 'name') {
+      wideValue(a);
+      const s = slot(b.n, b.p);
+      if (wideName(b.n)) return emit(`LD  P1, [${s}]`);
+      emit(`LD  R2, [${s}]`);
+      return emit('MOV R3, 0');
+    }
+    wideValue(a);
+    emit('PUSH P0');
+    wideValue(b);
+    emit('MOV P1, P0');
+    emit('POP P0');
+  };
+  /** 求值并存进变量 */
+  const store = (n: string, p: Pos, e: Expr) => {
+    const t = slot(n, p);
+    if (wideName(n)) { wideValue(e); emit(`ST  [${t}], P0`); }
+    else { value(e); emit(`ST  [${t}], R0`); }
+  };
+  /** 求值并按「是否为零」设置标志 */
+  const test = (e: Expr) => {
+    if (isWide(e)) { wideValue(e); emit('OR  R0, R1'); }
+    else { value(e); emit('TST R0, 255'); }
+  };
   const hasCall = (e: Expr): boolean => e.k === 'call' ? !(e.n in DOU_BUILTINS) || e.a.some(hasCall) : e.k === 'bin' ? hasCall(e.a) || hasCall(e.b) : e.k === 'un' ? hasCall(e.a) : e.k === 'idx' ? hasCall(e.i) : false;
 
   /** 把条件变成 0 或 1 */
@@ -611,8 +747,7 @@ export function compileDou(source: string): DouResult {
       const j = compare(e);
       if (j) return emit(`${j[1]} ${to}`);
     }
-    value(e);
-    emit('TST R0, 255');
+    test(e);
     emit(`JZ  ${to}`);
   };
   const jumpIf = (e: Expr, to: string): void => {
@@ -629,14 +764,20 @@ export function compileDou(source: string): DouResult {
       const j = compare(e);
       if (j) return emit(`${j[0]} ${to}`);
     }
-    value(e);
-    emit('TST R0, 255');
+    test(e);
     emit(`JNZ ${to}`);
   };
   /** 生成比较指令，返回 [成立时的跳转, 不成立时的跳转] */
   const compare = (e: Expr & { k: 'bin' }): [string, string] | null => {
     const t: Record<string, [string, string]> = { '==': ['JZ ', 'JNZ'], '!=': ['JNZ', 'JZ '], '<': ['JC ', 'JNC'], '>=': ['JNC', 'JC '] };
     let { op, a, b } = e;
+    if (isWide(a) || isWide(b)) {
+      if (!t[op] && op !== '>' && op !== '<=') return null;
+      const flip = op === '>' || op === '<=';
+      if (!flip && b.k === 'num') { wideValue(a); emit(`CMP P0, ${word(b)}`); }
+      else { wideOperands(a, b); emit(flip ? 'CMP P1, P0' : 'CMP P0, P1'); }
+      return t[op === '>' ? '<' : op === '<=' ? '>=' : op];
+    }
     if ((op === '>' || op === '<=') && (hasCall(a) || hasCall(b))) {
       // 函数可能改动变量，必须保持从左到右求值，只把比较反过来
       operands(a, b);
@@ -651,13 +792,14 @@ export function compileDou(source: string): DouResult {
   };
 
   /** 依次把参数存到硬件寄存器 */
-  const poke = (pairs: [Expr, string][]) => {
+  const poke = (pairs: [Expr, string, boolean?][]) => {
     const deep = pairs.some(([e], k) => k > 0 && clobbers(e));
-    if (!deep) for (const [e, r] of pairs) { value(e); emit(`ST  [${r}], R0`); }
+    const calc = (e: Expr, big?: boolean) => { (big ? wideValue : value)(e); return big ? 'P0' : 'R0'; };
+    if (!deep) for (const [e, r, big] of pairs) { const reg = calc(e, big); emit(`ST  [${r}], ${reg}`); }
     else {
       // 后面的参数里还有绘图或函数调用，先全部算好再一起写
-      for (const [e] of pairs) { value(e); emit('PUSH R0'); }
-      for (const [, r] of [...pairs].reverse()) { emit('POP R0'); emit(`ST  [${r}], R0`); }
+      for (const [e, , big] of pairs) emit(`PUSH ${calc(e, big)}`);
+      for (const [, r, big] of [...pairs].reverse()) { const reg = big ? 'P0' : 'R0'; emit(`POP ${reg}`); emit(`ST  [${r}], ${reg}`); }
     }
   };
   const clobbers = (e: Expr): boolean => e.k === 'call' ? !['按住', '刚按', '随机'].includes(e.n) || e.a.some(clobbers) : e.k === 'bin' ? clobbers(e.a) || clobbers(e.b) : e.k === 'un' ? clobbers(e.a) : e.k === 'idx' ? clobbers(e.i) : false;
@@ -676,11 +818,12 @@ export function compileDou(source: string): DouResult {
     if (a.length !== want_n) return fail(`「${n}」需要 ${want_n} 个参数（${(f ? f.params : b!.args).join('，')}），这里给了 ${a.length} 个`, e.p);
     if (f) {
       owner?.calls.set(n, e.p);
-      const to = f.params.map((x) => `l_${n}__${x}`);
+      const to = f.params.map((x) => ({ t: `l_${n}__${x}`, big: f.wides.has(x), reg: f.wides.has(x) ? 'P0' : 'R0' }));
+      const calc = (x: Expr, k: number) => (to[k].big ? wideValue : value)(x);
       if (a.slice(1).some(hasCall)) {
-        for (const x of a) { value(x); emit('PUSH R0'); }
-        for (const t of [...to].reverse()) { emit('POP R0'); emit(`ST  [${t}], R0`); }
-      } else a.forEach((x, k) => { value(x); emit(`ST  [${to[k]}], R0`); });
+        a.forEach((x, k) => { calc(x, k); emit(`PUSH ${to[k].reg}`); });
+        for (const { t, reg } of [...to].reverse()) { emit(`POP ${reg}`); emit(`ST  [${t}], ${reg}`); }
+      } else a.forEach((x, k) => { calc(x, k); emit(`ST  [${to[k].t}], ${to[k].reg}`); });
       emit(`CALL f_${n}`);
       last = '';
       return;
@@ -709,11 +852,14 @@ export function compileDou(source: string): DouResult {
         used.add(n);
         return emit('CALL lib_写字');
       }
-      case '写数':
-        poke([[a[0], 'GX'], [a[1], 'GY'], [a[2], 't_数'], [a[3], 'GCOL']]);
-        temps.add('t_数');
-        used.add(n);
-        return emit('CALL lib_写数');
+      case '写数': {
+        const big = isWide(a[2]);
+        const t = big ? 't_大数' : 't_数';
+        poke([[a[0], 'GX'], [a[1], 'GY'], [a[2], t, big], [a[3], 'GCOL']]);
+        temps.set(t, big ? 2 : 1);
+        used.add(big ? '写大数' : n);
+        return emit(`CALL lib_${big ? '写大数' : n}`);
+      }
       case '精灵': {
         if (a[0].k === 'num') {
           const k = a[0].v;
@@ -784,6 +930,23 @@ export function compileDou(source: string): DouResult {
         value(a[0]);
         emit('AND R0, 63');
         return emit('LD  R0, [SAVERAM+R0]');
+      case '存大数': case '读大数': {
+        const save = n === '存大数';
+        if (a[0].k === 'num') {
+          const k = a[0].v;
+          if (k < 0 || k > 62) return fail('大数要占两格，编号应在 0 到 62 之间', a[0].p);
+          if (save) wideValue(a[1]);
+          return emit(save ? `ST  [SAVERAM+${k}], P0` : `LD  P0, [SAVERAM+${k}]`);
+        }
+        value(a[0]);
+        if (save) { emit('PUSH R0'); wideValue(a[1]); emit('POP R2'); } else emit('MOV R2, R0');
+        ['R0', 'R1'].forEach((r, k) => {
+          if (k) emit('INC R2');
+          emit('AND R2, 63');
+          emit(save ? `ST  [SAVERAM+R2], ${r}` : `LD  ${r}, [SAVERAM+R2]`);
+        });
+        return;
+      }
     }
   };
 
@@ -805,15 +968,22 @@ export function compileDou(source: string): DouResult {
     at(s.p);
     switch (s.k) {
       case 'var':
-        for (const v of s.list) if (v.e) { value(v.e); emit(`ST  [${slot(v.n, v.p)}], R0`); }
+        for (const v of s.list) if (v.e) store(v.n, v.p, v.e);
         return;
       case 'set': {
         const { to, e } = s;
-        if (to.k === 'name') { const t = slot(to.n, to.p); value(e); return emit(`ST  [${t}], R0`); }
+        if (to.k === 'name') return store(to.n, to.p, e);
         if (to.k !== 'idx') return;
         if (datas.has(to.n)) fail(`「${to.n}」是只读数据，需要修改请用「数组」`, to.p);
         const l = location(to);
         if (!l.dyn) { value(e); return emit(`ST  [${l.base}], R0`); }
+        if (to.n === '内存' && isWide(l.dyn)) {
+          farAddress(l.dyn, l.base);
+          emit('PUSH P0');
+          value(e);
+          emit('POP P1');
+          return emit('ST  [P1], R0');
+        }
         const idx = simple(l.dyn, 'R1');
         if (idx && !hasCall(e)) { value(e); emit(idx); }
         else { value(l.dyn); emit('PUSH R0'); value(e); emit('POP R1'); }
@@ -842,35 +1012,37 @@ export function compileDou(source: string): DouResult {
       }
       case 'times': {
         const c = fresh('计数'), top = fresh('重复'), next = fresh('下一次'), end = fresh('重复完');
-        temps.add(c);
-        value(s.n);
-        emit(`ST  [${c}], R0`);
-        emit('TST R0, 255');
+        const big = isWide(s.n), reg = big ? 'P0' : 'R0';
+        temps.set(c, big ? 2 : 1);
+        (big ? wideValue : value)(s.n);
+        emit(`ST  [${c}], ${reg}`);
+        emit(big ? 'OR  R0, R1' : 'TST R0, 255');
         emit(`JZ  ${end}`);
         mark(top);
         loop(s.a, next, end);
         srcLine = s.p.line;
         mark(next);
-        emit(`LD  R0, [${c}]`);
-        emit('DEC R0');
-        emit(`ST  [${c}], R0`);
+        emit(`LD  ${reg}, [${c}]`);
+        emit(`DEC ${reg}`);
+        emit(`ST  [${c}], ${reg}`);
         emit(`JNZ ${top}`);
         return mark(end);
       }
       case 'for': {
         const v = slot(s.v, s.p), top = fresh('从'), next = fresh('下一个'), end = fresh('从完');
         const me: Expr = { k: 'name', n: s.v, p: s.p };
-        value(s.from);
-        emit(`ST  [${v}], R0`);
+        const reg = wideName(s.v) ? 'P0' : 'R0';
+        if (reg === 'R0' && isWide(s.to)) fail(`终点可能超过 255，循环变量「${s.v}」要先声明成「大变量」`, s.p);
+        store(s.v, s.p, s.from);
         if (!(s.from.k === 'num' && s.to.k === 'num' && s.from.v >= 0 && s.from.v <= s.to.v)) jumpUnless({ k: 'bin', op: '<=', a: me, b: s.to, p: s.p }, end);
         mark(top);
         loop(s.a, next, end);
         srcLine = s.p.line;
         mark(next);
         jumpUnless({ k: 'bin', op: '<', a: me, b: s.to, p: s.p }, end);
-        emit(`LD  R0, [${v}]`);
-        emit('INC R0');
-        emit(`ST  [${v}], R0`);
+        emit(`LD  ${reg}, [${v}]`);
+        emit(`INC ${reg}`);
+        emit(`ST  [${v}], ${reg}`);
         emit(`JMP ${top}`);
         return mark(end);
       }
@@ -882,7 +1054,7 @@ export function compileDou(source: string): DouResult {
       case 'wait': return emit('WAIT');
       case 'halt': return emit('HLT');
       case 'return':
-        if (s.e) value(s.e);
+        if (s.e) (owner?.wide ? wideValue : value)(s.e);
         return emit('RET');
     }
   };
@@ -894,6 +1066,7 @@ export function compileDou(source: string): DouResult {
     raw('');
     mark(`f_${f.n}`);
     owner = f;
+    isWide({ k: 'call', n: f.n, a: [], p: f.p }); // 确定返回值是 8 位还是 16 位
     body(f.body);
     srcLine = f.body.at(-1)?.p.line ?? f.p.line;
     if (last !== 'RET') emit('RET');
@@ -943,6 +1116,101 @@ lib_写数:
     ST  [PUTC], R1
 .略过:
     RET`,
+    写大数: `
+; —— 内置：把 t_大数（16 位）写成十进制，不写前面的 0 ——
+lib_写大数:
+    LD  P0, [t_大数]
+    MOV R6, 0           ; 是否已经写过数字
+    MOV P1, 10000
+    CALL .一位
+    MOV P1, 1000
+    CALL .一位
+    MOV P1, 100
+    CALL .一位
+    MOV P1, 10
+    CALL .一位
+    ADD R0, '0'
+    ST  [PUTC], R0
+    RET
+.一位:
+    MOV R5, '0'
+.减:
+    CMP P0, P1
+    JC  .够了
+    SUB P0, P1
+    INC R5
+    MOV R6, 1
+    JMP .减
+.够了:
+    TST R6, 255
+    JZ  .略过
+    ST  [PUTC], R5
+.略过:
+    RET`,
+    大乘: `
+; —— 内置：P0 = P0 × P1，只留低 16 位 ——
+lib_大乘:
+    MOV R4, R0
+    MULH R4, R2
+    MUL R1, R2
+    MUL R3, R0
+    MUL R0, R2
+    ADD R1, R3
+    ADD R1, R4
+    RET`,
+    大除: `
+; —— 内置：P0 = P0 ÷ P1，余数放在 P2；除以 0 得 65535 ——
+lib_大除:
+    MOV P2, 0
+    MOV R6, 16
+.一位:
+    ADD P0, P0          ; 被除数左移，最高位进入余数
+    ADC R4, R4
+    ADC R5, R5
+    JC  .够减
+    CMP P2, P1
+    JC  .不够
+.够减:
+    SUB P2, P1
+    INC R0
+.不够:
+    DJNZ R6, .一位
+    RET`,
+    大左移: `
+; —— 内置：P0 左移 P1 位 ——
+lib_大左移:
+    CMP P1, 16
+    JNC .清零
+    TST R2, 255
+    JZ  .完
+.一位:
+    ADD P0, P0
+    DJNZ R2, .一位
+.完:
+    RET
+.清零:
+    MOV P0, 0
+    RET`,
+    大右移: `
+; —— 内置：P0 右移 P1 位 ——
+lib_大右移:
+    CMP P1, 16
+    JNC .清零
+    TST R2, 255
+    JZ  .完
+.一位:
+    SHR R0, 1
+    TST R1, 1
+    JZ  .没有
+    OR  R0, 0x80
+.没有:
+    SHR R1, 1
+    DJNZ R2, .一位
+.完:
+    RET
+.清零:
+    MOV P0, 0
+    RET`,
     地图: `
 ; —— 内置：P1 = 地图中第 R0 列、第 R1 行的地址 ——
 lib_地图:
@@ -959,10 +1227,15 @@ lib_地图:
   for (const k of used) lib[k].split('\n').forEach(raw);
 
   raw('');
-  for (const g of globals) { raw(`.var v_${g}`); names.set(`v_${g}`, g); }
-  for (const f of funcs.values()) for (const l of f.locals) { raw(`.var l_${f.n}__${l}`); names.set(`l_${f.n}__${l}`, `${f.n}·${l}`); }
+  const declare = (id: string, name: string, big: boolean) => {
+    raw(`.var ${id}${big ? ', 2' : ''}`);
+    names.set(id, name);
+    if (big) wide.add(id);
+  };
+  for (const g of globals) declare(`v_${g}`, g, wides.has(g));
+  for (const f of funcs.values()) for (const l of f.locals) declare(`l_${f.n}__${l}`, `${f.n}·${l}`, f.wides.has(l));
   for (const [n, k] of arrays) { raw(`.var v_${n}, ${k}`); names.set(`v_${n}`, n); }
-  for (const t of temps) raw(`.var ${t}`);
+  for (const [t, n] of temps) raw(`.var ${t}${n > 1 ? `, ${n}` : ''}`);
   if (datas.size || strings.size) raw('.data');
   for (const [n, d] of datas) {
     raw(`d_${n}:`);

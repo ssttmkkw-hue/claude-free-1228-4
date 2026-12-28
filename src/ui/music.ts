@@ -3,7 +3,8 @@ import { STEPS, PATTERNS, apuFrame, apuSnapshot, apuWrite, newApu } from '../cor
 import { MEM } from '../core/hw';
 import { noteName } from '../content/song';
 import { app } from './app';
-import { h, toast } from './dom';
+import { h } from './dom';
+import { createUndo } from './undo';
 
 const CHN = ['方波一', '方波二', '三角波', '噪声'];
 /** 电脑键盘当琴键：下排是低八度，上排高八度 */
@@ -12,12 +13,12 @@ const KEYS2 = 'q2w3er5t6y7ui';
 
 export function createMusic(): HTMLElement {
   let pat = 0, row = 0, ch = 0, oct = 4, ins = 0;
-  let undo: Uint8Array[] = [];
   let play: null | { mem: Uint8Array; st: ReturnType<typeof newApu>; only: boolean; last: number; raf: number } = null;
   const M = () => app.cart.music;
   const off = (r: number, c: number) => 0x100 + (pat * STEPS + r) * 8 + c * 2;
-  const snap = () => { undo.push(M().slice()); if (undo.length > 80) undo.shift(); };
   const poke = (o: number, v: number) => { app.poke('music', o, v); syncPreview(); };
+  const undo = createUndo('music', poke, () => draw());
+  const { snap } = undo;
 
   // —— 试听 ——
   const syncPreview = () => {
@@ -105,7 +106,6 @@ export function createMusic(): HTMLElement {
     draw();
   };
   grid.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); return doUndo(); }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
     const a = KEYS.indexOf(k), b = KEYS2.indexOf(k);
@@ -131,7 +131,7 @@ export function createMusic(): HTMLElement {
   const orderBtns = () => [...order.querySelectorAll('button.seg-no')];
   const pats = h('span', { class: 'seg' }, Array.from({ length: PATTERNS }, (_, i) => h('button', { onclick: () => { pat = i; draw(); syncPreview(); } }, String(i + 1))));
   const num = (label: string, min: number, max: number, get: () => number, set: (v: number) => void, title = '') => {
-    const i = h('input', { type: 'number', min: String(min), max: String(max), title, oninput: () => { const v = Math.round(+i.value); if (i.value !== '' && v >= min && v <= max) set(v); } });
+    const i = h('input', { type: 'number', min: String(min), max: String(max), title, onfocus: snap, oninput: () => { const v = Math.round(+i.value); if (i.value !== '' && v >= min && v <= max) set(v); }, onchange: () => { i.value = String(get()); } });
     return { el: h('label', { class: 'num', title }, label, i), sync: () => { if (document.activeElement !== i) i.value = String(get()); } };
   };
   const tempo = num('每步帧数', 1, 30, () => M()[0], (v) => poke(0, v), '越小越快');
@@ -150,13 +150,6 @@ export function createMusic(): HTMLElement {
     playSong.textContent = play && !play.only ? '■ 停止' : '▶ 播放全曲';
     playPat.textContent = play?.only ? '■ 停止' : '▶ 只播这段';
   };
-  const doUndo = () => {
-    const u = undo.pop();
-    if (!u) return toast('没有可以撤销的操作');
-    u.forEach((v, i) => poke(i, v));
-    draw();
-  };
-
   const draw = () => {
     for (let r = 0; r < STEPS; r++) for (let c = 0; c < 4; c++) {
       const n = M()[off(r, c)];
@@ -176,8 +169,8 @@ export function createMusic(): HTMLElement {
   };
   buttons();
 
-  const el = h('section', { class: 'pane music' },
-    h('div', { class: 'row' }, playSong, playPat, tempo.el, h('button', { onclick: doUndo }, '撤销'), h('button', { onclick: () => { snap(); for (let i = 0; i < 256; i++) poke(0x100 + pat * 256 + i, 0); draw(); } }, '清空这段')),
+  const el = h('section', { class: 'pane music', tabindex: '-1' },
+    h('div', { class: 'row' }, playSong, playPat, tempo.el, undo.buttons(), h('button', { onclick: () => { snap(); for (let i = 0; i < 256; i++) poke(0x100 + pat * 256 + i, 0); draw(); } }, '清空这段')),
     h('div', { class: 'row' }, h('b', null, '曲目顺序'), order),
     h('div', { class: 'mus-body' },
       h('div', { class: 'mus-left' }, h('div', { class: 'row' }, h('b', null, '段落'), pats), grid),
@@ -185,7 +178,8 @@ export function createMusic(): HTMLElement {
         h('b', null, '乐器'), insBtns, insNums.map((x) => x.el), h('hr'), octave.el, piano,
         h('p', { class: 'hint' }, '先点一格，再点琴键或敲键盘：Z 到 M 是低八度，Q 到 I 是高八度，S D G H J 等是黑键。Delete 清除，句号是停音，空格试听。'),
         h('p', { class: 'hint' }, '程序里播放：汇编把 1 写入 SONG，豆语用 音乐(1)。程序自己的音效会和同一声道的音乐抢声音，给音效留一个空声道最好。'))));
-  app.on('cart', () => { stop(); undo = []; pat = row = ch = ins = 0; draw(); });
+  el.addEventListener('keydown', (e) => { if (!(e.target instanceof HTMLInputElement)) undo.key(e); });
+  app.on('cart', () => { stop(); undo.clear(); pat = row = ch = ins = 0; draw(); });
   app.on('run', () => { if (app.running) stop(); });
   app.on('show', () => { if (!el.offsetParent) stop(); });
   return el;

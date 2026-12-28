@@ -7,7 +7,7 @@ import { h, toast } from './dom';
 const LAYOUT = ['1', '2', '3', 'C', '4', '5', '6', 'D', '7', '8', '9', 'E', 'A', '0', 'B', 'F'];
 const CODES = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyZ', 'KeyX', 'KeyC', 'KeyV'];
 
-export function createChip8(): HTMLElement {
+export function createChip8(): { el: HTMLElement; open(f: File): Promise<void> } {
   const vm = new Chip8();
   let rom = CHIP8_DEMOS[0].rom;
   let on = false, last = 0, beeping = false;
@@ -49,6 +49,10 @@ export function createChip8(): HTMLElement {
     app.speaker.silence();
     btn.textContent = '继续';
   };
+  const open = async (f: File) => {
+    help.textContent = `正在运行 ${f.name}。如果画面不对，试试切换兼容模式。`;
+    load(new Uint8Array(await f.arrayBuffer()));
+  };
   const load = (r: Uint8Array) => {
     try {
       vm.quirks = mode.value === 'modern' ? MODERN : CLASSIC;
@@ -61,12 +65,10 @@ export function createChip8(): HTMLElement {
   };
   const btn = h('button', { onclick: () => (on ? stop() : start()) }, '开始');
   const mode = h('select', { 'aria-label': '兼容模式', onchange: () => load(rom) }, h('option', { value: 'classic' }, '1977 原版行为'), h('option', { value: 'modern' }, '后期改良行为'));
-  const file = h('input', { type: 'file', accept: '.ch8,.c8,.rom,.bin', hidden: true, onchange: async () => {
+  const file = h('input', { type: 'file', accept: '.ch8,.c8,.rom,.bin', hidden: true, onchange: () => {
     const f = file.files?.[0];
     file.value = '';
-    if (!f) return;
-    help.textContent = `正在运行 ${f.name}。如果画面不对，试试切换兼容模式。`;
-    load(new Uint8Array(await f.arrayBuffer()));
+    if (f) void open(f);
   } });
 
   const pads = LAYOUT.map((k) => {
@@ -99,5 +101,5 @@ export function createChip8(): HTMLElement {
   paint();
   app.on('run', () => { if (app.running) stop(); });
   app.on('show', () => { if (!el.offsetParent) stop(); });
-  return el;
+  return { el, open };
 }

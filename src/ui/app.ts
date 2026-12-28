@@ -37,6 +37,7 @@ class App {
   private listeners = new Map<Ev, Set<() => void>>();
   private buildTimer = 0;
   private saveTimer = 0;
+  private dirty = false;
 
   on(ev: Ev, f: () => void) {
     if (!this.listeners.has(ev)) this.listeners.set(ev, new Set());
@@ -49,7 +50,9 @@ class App {
   // —— 卡带 ——
   open(cart: Cart, slot: string | null) {
     this.flushSave();
+    this.dirty = false;
     this.flushRam();
+    this.machine.watch.clear(); // 监视的地址属于上一张卡带
     this.cart = { ...cart, tiles: cart.tiles.slice(), map: cart.map.slice(), music: cart.music.slice() };
     this.slot = slot;
     if (!this.standalone) setCurrent(slot);
@@ -70,6 +73,7 @@ class App {
       this.slot = newId();
       if (ram) storeSave(this.saveKey, ram);
     }
+    this.dirty = true;
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.flushSave(), 500);
     if (source) {
@@ -78,12 +82,14 @@ class App {
     }
     this.emit('edit');
   }
-  flushSave() {
-    if (!this.saveTimer) return;
+  /** 把没存的修改写进浏览器；写不进去返回 false，下次会再试 */
+  flushSave(): boolean {
     clearTimeout(this.saveTimer);
-    this.saveTimer = 0;
-    if (this.slot && !saveSlot(this.slot, this.cart)) toast('自动保存失败：浏览器本地空间不足或被禁用，请导出卡带备份', true);
+    if (!this.dirty) return true;
+    this.dirty = this.slot !== null && !saveSlot(this.slot, this.cart);
+    if (this.dirty) toast('自动保存失败：浏览器本地空间不足或被禁用，请导出卡带备份', true);
     this.emit('saved');
+    return !this.dirty;
   }
   /** boot 为真表示马上要重新开机。没开机时，调试器也跟着显示最新的编译结果 */
   compile(boot = false) {

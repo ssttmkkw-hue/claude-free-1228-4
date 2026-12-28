@@ -26,7 +26,7 @@ export function compileCart(c: Pick<Cart, 'lang' | 'source'>): BuildResult {
   for (const s of r.symbols.values()) {
     const name = d.names.get(s.name) ?? s.name;
     // 编译器自己的临时变量不显示
-    symbols.set(name, { ...s, name, line: d.map[s.line] ?? 0, kind: s.kind === 'var' && !d.names.has(s.name) ? 'label' : s.kind });
+    symbols.set(name, { ...s, name, line: d.map[s.line] ?? 0, kind: s.kind === 'var' && !d.names.has(s.name) ? 'label' : s.kind, wide: d.wide.has(s.name) });
   }
   return { ...r, errors: r.errors.map((e) => ({ line: d.map[e.line] || 1, col: 0, len: 1, msg: `生成的汇编有误：${e.msg}` })), symbols, lineAddr, addrLine, asm: d.asm, asmMap: d.map };
 }

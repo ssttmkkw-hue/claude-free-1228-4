@@ -10,6 +10,7 @@ import { tags as t } from '@lezer/highlight';
 import { ALIASES, BY_MN, MN_INFO, MNEMONICS, formText } from '../core/isa';
 import { HW, HW_BY_NAME } from '../core/hw';
 import { hex } from '../core/cpu';
+import type { AsmSymbol } from '../core/asm';
 import { DOU_BUILTINS, DOU_CONSTS, DOU_KEYWORDS } from '../core/dou';
 import { app } from './app';
 import { h } from './dom';
@@ -136,6 +137,14 @@ const pcField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/** 变量在内存中的值：大变量是一个 16 位数，数组列出开头几个 */
+export function varText(s: AsmSymbol): string {
+  const { mem } = app.machine;
+  if (s.wide) return String(mem[s.value] | (mem[s.value + 1] << 8));
+  const n = s.size ?? 1;
+  return [...mem.subarray(s.value, s.value + Math.min(n, 4))].join(' ') + (n > 4 ? ' …' : '');
+}
+
 /** 某个单词的说明，编辑器悬停与补全共用 */
 export function explainWord(word: string): HTMLElement | null {
   const up = word.toUpperCase();
@@ -155,12 +164,14 @@ export function explainWord(word: string): HTMLElement | null {
     const v = up[0] === 'R' ? cpu.r[n] : cpu.pair(n);
     return h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, up), up[0] === 'R' ? ' 8 位寄存器' : ` 寄存器对 = R${n * 2 + 1}:R${n * 2}`), h('p', null, `当前值：${v}（0x${hex(v, up[0] === 'R' ? 2 : 4)}）`));
   }
+  return explainName(word);
+}
+function explainName(word: string, sym = app.build.symbols.get(word)): HTMLElement | null {
   const hw = HW_BY_NAME.get(word);
   if (hw) return h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, word), ` ${hw.group}`), h('p', null, hw.desc), h('div', { class: 'tip-foot' }, `值：${hw.value > 255 ? '0x' + hex(hw.value, 4) : hw.value}`));
-  const sym = app.build.symbols.get(word);
   if (sym) {
-    const kids = [h('div', { class: 'tip-title' }, h('b', null, word), { label: ' 标签', const: ' 常量', var: ' 变量' }[sym.kind]), h('p', null, sym.kind === 'const' ? `值：${sym.value}` : `地址：0x${hex(sym.value, 4)}，定义在第 ${sym.line} 行`)];
-    if (sym.kind === 'var') kids.push(h('div', { class: 'tip-foot' }, `内存中的值：${app.machine.mem[sym.value]}`));
+    const kids = [h('div', { class: 'tip-title' }, h('b', null, word), sym.wide ? ' 大变量' : { label: ' 标签', const: ' 常量', var: (sym.size ?? 1) > 1 ? ` 数组，${sym.size} 字节` : ' 变量' }[sym.kind]), h('p', null, sym.kind === 'const' ? `值：${sym.value}` : `地址：0x${hex(sym.value, 4)}，定义在第 ${sym.line} 行`)];
+    if (sym.kind === 'var') kids.push(h('div', { class: 'tip-foot' }, `内存中的值：${varText(sym)}`));
     return h('div', { class: 'tip' }, kids);
   }
   return null;
@@ -175,7 +186,7 @@ const hover = hoverTooltip((view, pos) => {
   if (a === b) return null;
   const cm = text.search(app.cart.lang === 'dou' ? /\/\/|#/ : /[;；]/);
   if (cm >= 0 && cm <= a) return null;
-  const dom = explainers[app.cart.lang](text.slice(a, b));
+  const dom = explainers[app.cart.lang](text.slice(a, b), view.state.doc.sliceString(0, from + b));
   return dom && { pos: from + a, end: from + b, above: true, create: () => ({ dom }) };
 }, { hoverTime: 250 });
 
@@ -197,13 +208,17 @@ const asmComplete: CompletionSource = (c) => {
   };
 };
 
-function explainDou(w: string): HTMLElement | null {
+function explainDou(w: string, before = ''): HTMLElement | null {
   const tip = (title: string, kind: string, doc: string) => h('div', { class: 'tip' }, h('div', { class: 'tip-title' }, h('b', null, title), ' ' + kind), h('p', null, doc));
   if (Object.hasOwn(DOU_KEYWORDS, w)) return tip(w, '关键字', DOU_KEYWORDS[w]);
   if (Object.hasOwn(DOU_BUILTINS, w)) return tip(`${w}(${DOU_BUILTINS[w].args.join(', ')})`, '内置函数', DOU_BUILTINS[w].doc);
   if (w === '内存') return tip('内存[地址]', '直接读写内存', '地址写成「常量 + 变化部分」，变化部分不超过 255。例如：内存[PALETTE + i] = 0');
   if (Object.hasOwn(DOU_CONSTS, w)) return tip(w, '内置常量', `值：${DOU_CONSTS[w]}`);
-  return explainWord(w);
+  // 不查汇编的指令和寄存器：豆语里叫 add 或 R1 的只会是用户自己起的名字
+  const { symbols } = app.build;
+  const at = before.lastIndexOf('函数');
+  const fn = at < 0 || /\n[}｝]/.test(before.slice(at)) ? '' : /^函数\s+([\p{L}\p{N}_]+)/u.exec(before.slice(at))?.[1];
+  return explainName(w, (fn ? symbols.get(`${fn}·${w}`) : undefined) ?? symbols.get(w));
 }
 const douComplete: CompletionSource = (c) => {
   const w = c.matchBefore(/[\p{L}_][\p{L}\p{N}_]*/u);
@@ -227,7 +242,7 @@ export const languages: Record<'asm' | 'dou', Extension> = {
   asm: [StreamLanguage.define(asmParser), EditorState.languageData.of(() => [{ autocomplete: asmComplete }])],
   dou: [StreamLanguage.define(douParser), braceIndent, EditorState.languageData.of(() => [{ autocomplete: douComplete }])],
 };
-export const explainers: Record<'asm' | 'dou', (w: string) => HTMLElement | null> = { asm: explainWord, dou: explainDou };
+export const explainers: Record<'asm' | 'dou', (w: string, before?: string) => HTMLElement | null> = { asm: explainWord, dou: explainDou };
 
 export class CodeEditor {
   view: EditorView;

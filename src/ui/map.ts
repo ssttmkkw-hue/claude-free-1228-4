@@ -1,15 +1,15 @@
 /** 图块地图编辑器：32×32 格，实时写入运行中的机器 */
 import { PALETTE_HEX } from '../core/hw';
 import { app } from './app';
-import { h, toast } from './dom';
+import { h } from './dom';
 import { drawSheet } from './sprites';
+import { createUndo } from './undo';
 
 const SIZE = 512;
 
 export function createMap(): HTMLElement {
   let tile = 3;
   let tool: 'pen' | 'rect' | 'fill' = 'pen';
-  let undo: Uint8Array[] = [];
   let hover: [number, number] | null = null;
   let drag: { x: number; y: number; v: number } | null = null;
   const cv = h('canvas', { width: SIZE, height: SIZE, class: 'map-canvas', 'aria-label': '地图编辑区' });
@@ -57,7 +57,6 @@ export function createMap(): HTMLElement {
     const f = (v: number) => Math.max(0, Math.min(31, Math.floor(v * 32)));
     return [f((e.clientX - r.left) / r.width), f((e.clientY - r.top) / r.height)];
   };
-  const snap = () => { undo.push(app.cart.map.slice()); if (undo.length > 60) undo.shift(); };
   const flood = (x: number, y: number, v: number) => {
     const from = app.cart.map[y * 32 + x];
     if (from === v) return;
@@ -70,6 +69,8 @@ export function createMap(): HTMLElement {
     }
   };
   const done = () => { draw(); app.redraw(); };
+  const undo = createUndo('map', (i, v) => app.poke('map', i, v), done);
+  const { snap } = undo;
 
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   cv.addEventListener('pointerdown', (e) => {
@@ -108,26 +109,20 @@ export function createMap(): HTMLElement {
     draw();
   });
 
-  const doUndo = () => {
-    const u = undo.pop();
-    if (!u) return toast('没有可以撤销的操作');
-    u.forEach((v, i) => app.poke('map', i, v));
-    done();
-  };
   const tools = ([['pen', '画笔'], ['rect', '矩形'], ['fill', '填充']] as const).map(([k, n]) => ({ k, el: h('button', { onclick: () => set(k) }, n) }));
   const set = (k: typeof tool) => { tool = k; tools.forEach((t) => t.el.classList.toggle('on', t.k === k)); };
   set('pen');
 
   const el = h('section', { class: 'pane map', tabindex: '-1' },
     h('div', { class: 'map-main' },
-      h('div', { class: 'row' }, h('span', { class: 'seg' }, tools.map((t) => t.el)), h('button', { onclick: doUndo }, '撤销'),
+      h('div', { class: 'row' }, h('span', { class: 'seg' }, tools.map((t) => t.el)), undo.buttons(),
         h('button', { onclick: () => { snap(); app.cart.map.forEach((_, i) => app.poke('map', i, 0)); done(); } }, '清空')),
       cv, info),
     h('div', { class: 'map-side' }, h('div', { class: 'sheet-wrap' }, sheet, mark),
       h('p', { class: 'hint' }, '左键铺图案，右键擦除，Alt 点击吸取。黄框是屏幕当前看到的范围。'),
       h('p', { class: 'hint' }, '程序里要打开图块层才能看到：汇编把 7 写入 VIDEO，豆语用 图层(7)。')));
-  el.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); doUndo(); } });
-  app.on('cart', () => { undo = []; draw(); });
+  el.addEventListener('keydown', (e) => { undo.key(e); });
+  app.on('cart', () => { undo.clear(); draw(); });
   app.on('show', () => { if (el.offsetParent) draw(); });
   let n = 0;
   app.on('frame', () => { if (el.offsetParent && app.running && ++n % 6 === 0) draw(); });

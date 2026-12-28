@@ -4,6 +4,7 @@ import { hex } from '../core/cpu';
 import { HW, MEM } from '../core/hw';
 import { app } from './app';
 import { h, toast } from './dom';
+import { varText } from './editor';
 
 const ROWS = 14;
 const COLS = 8;
@@ -143,7 +144,7 @@ export function createDebugger(gotoLine: (n: number) => void): HTMLElement {
     }));
 
     const vs = [...app.loaded.symbols.values()].filter((s) => s.kind === 'var');
-    vars.replaceChildren(...(vs.length ? vs.map((s) => h('button', { onclick: () => setBase(s.value), title: `在内存中查看 ${s.name}` }, h('span', null, s.name), h('b', null, String(m.mem[s.value])))) : [h('p', { class: 'hint' }, '用 .var 定义的变量会列在这里')]));
+    vars.replaceChildren(...(vs.length ? vs.map((s) => h('button', { onclick: () => setBase(s.value), title: `在内存中查看 ${s.name}` }, h('span', null, s.name), h('b', null, varText(s)))) : [h('p', { class: 'hint' }, '用 .var 定义的变量会列在这里')]));
 
     const st: HTMLElement[] = [];
     if (cpu.sp) for (let a = cpu.sp; a < 65536 && st.length < 24; a++) st.push(h('span', { title: hex(a, 4) }, hex(m.mem[a])));

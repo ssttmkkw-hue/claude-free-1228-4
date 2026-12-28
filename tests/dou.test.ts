@@ -13,7 +13,7 @@ function exec(source: string, frames = 30, setup?: (m: Machine) => void) {
   for (let i = 0; i < frames && !m.cpu.halted; i++) m.runFrame();
   if (m.cpu.fault) throw new Error(m.cpu.fault);
   expect(m.cpu.sp, '栈应当平衡').toBe(0);
-  return { m, r, v: (n: string) => m.mem[r.symbols.get(n)!.value], at: (n: string, i: number) => m.mem[r.symbols.get(n)!.value + i] };
+  return { m, r, v: (n: string) => m.mem[r.symbols.get(n)!.value], w: (n: string) => m.mem[r.symbols.get(n)!.value] | (m.mem[r.symbols.get(n)!.value + 1] << 8), at: (n: string, i: number) => m.mem[r.symbols.get(n)!.value + i] };
 }
 const err = (s: string) => compileDou(s).errors[0]?.msg ?? '没有报错';
 
@@ -92,6 +92,90 @@ describe('豆语：容易翻错的地方', () => {
     expect(exec(f + 'a[x] = f()').at('a', 5)).toBe(7);
   });
   it('起始值为负的计数循环', () => expect(exec('变量 n\n从 i = 0 - 1 到 5 { n += 1 }').v('n')).toBe(0));
+});
+
+describe('豆语：大变量', () => {
+  // 与 JS 对照：两个操作数各取 8 位、16 位、常数三种写法
+  const T: Record<string, (a: number, b: number) => number> = {
+    '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => (b ? Math.trunc(a / b) : 65535), '%': (a, b) => (b ? a % b : a),
+    '&': (a, b) => a & b, '|': (a, b) => a | b, '^': (a, b) => a ^ b, '<<': (a, b) => (b > 15 ? 0 : a << b), '>>': (a, b) => (b > 15 ? 0 : a >> b),
+    '==': (a, b) => +(a === b), '!=': (a, b) => +(a !== b), '<': (a, b) => +(a < b), '>': (a, b) => +(a > b), '<=': (a, b) => +(a <= b), '>=': (a, b) => +(a >= b),
+  };
+  const nums = [0, 1, 7, 8, 9, 16, 200, 255, 256, 257, 1000, 4096, 32768, 40000, 65535];
+  for (const [op, f] of Object.entries(T))
+    it(`运算 ${op}`, () => {
+      const src: string[] = ['大变量 a, b', '变量 p, q'], want: [string, number, string][] = [];
+      const put = (e: string, v: number, why: string) => { const n = `r${want.length}`; src.push(`大变量 ${n} = ${e}`); want.push([n, v & 0xffff, why]); };
+      for (const a of nums) {
+        src.push(`a = ${a}`, `p = ${a & 255}`);
+        for (const b of nums) {
+          src.push(`b = ${b}`, `q = ${b & 255}`);
+          put(`a ${op} b`, f(a, b), `${a} ${op} ${b}`);
+          if (b || !'/%'.includes(op)) put(`a ${op} ${b}`, f(a, b), `${a} ${op} 常数 ${b}`);
+          put(`${a} ${op} b`, f(a, b), `常数 ${a} ${op} ${b}`);
+          put(`a ${op} q`, f(a, b & 255), `${a} ${op} 字节 ${b & 255}`);
+          put(`p ${op} b`, f(a & 255, b), `字节 ${a & 255} ${op} ${b}`);
+        }
+        // 太长会放不下，分批运行
+        const { w } = exec(src.join('\n'), 200);
+        for (const [n, v, why] of want) expect(w(n), why).toBe(v);
+        src.length = 2; want.length = 0;
+      }
+    });
+  it('结果存进大变量时，字节之间的运算也不会绕回', () => {
+    const { w, v } = exec('变量 a = 200, b = 100\n大变量 s = a + b, m = a * b, n = -a, k = ~a\n变量 t = a + b, lo = s\n大变量 嵌 = (a + b) * 3 - (s / (b - 98)) % 7');
+    expect([w('s'), w('m'), w('n'), w('k'), v('t'), v('lo'), w('嵌')]).toEqual([300, 20000, 65336, 65335, 44, 44, 897]);
+  });
+  it('取反的常数按 16 位计算', () => expect(exec('大变量 s = 0x1234\ns = s & ~4\n变量 b = 0xff & ~4').w('s')).toBe(0x1230));
+  it('复合赋值、条件、循环', () => {
+    const { w, v } = exec(`大变量 s, i, 圈
+变量 r, e
+重复 200 次 { s += 7 }
+如果 s { r += 1 }
+如果 非 s { r += 100 }
+s -= 1400
+如果 s { r += 100 } 否则 { r += 1 }
+s = 256
+如果 s 且 s > 255 且 s <= 256 { r += 1 }
+从 i = 250 到 1000 { e += 1; 如果 i == 999 { 跳出 } }
+s = 700
+重复 s 次 { 圈 += 1 }`, 60);
+    expect([v('r'), v('e'), w('i'), w('圈')]).toEqual([3, 750 & 255, 999, 700]);
+  });
+  it('参数、局部变量和返回值', () => {
+    const { w, v } = exec(`大变量 总 = 1000
+函数 加(大变量 n, k) { 大变量 t = n + k
+ 返回 t }
+函数 翻倍(大变量 n) { 返回 加(n, 0) * 2 }
+函数 低(大变量 n) { 返回 n > 999 }
+总 = 加(加(总, 200), 低(总)) + 翻倍(300)
+变量 小 = 加(256, 5)`);
+    expect(w('总')).toBe(1801);
+    expect(v('小')).toBe(5);
+  });
+  it('用大变量当地址', () => {
+    const { m, v } = exec('大变量 p = 300\n内存[RAM + 0x800 + p] = 9\n内存[p + 0xe000] = p / 100\n变量 r = 内存[0xd800 + p]');
+    expect([m.mem[0xd800 + 300], m.mem[0xe000 + 300], v('r')]).toEqual([9, 3, 9]);
+  });
+  it('存大数与读大数', () => {
+    const { m, w } = exec('大变量 s = 12345, t, u\n变量 i = 5\n存大数(0, s)\n存大数(i, s + 1)\nt = 读大数(i)\nu = 读大数(0) + 读大数(3 + 2)');
+    expect([m.mem[0xc680], m.mem[0xc681], w('t'), w('u')]).toEqual([12345 & 255, 12345 >> 8, 12346, 24691]);
+  });
+  it('写数画出全部数位，与写字一致', () => {
+    for (const n of [0, 9, 10, 100, 999, 1000, 10203, 40000, 65535]) {
+      const a = exec(`大变量 s = ${n}\n写数(3, 4, s, 5)`).m, b = exec(`写字(3, 4, "${n}", 5)`).m;
+      expect(a.mem.slice(0x8000, 0xa000).join(), String(n)).toBe(b.mem.slice(0x8000, 0xa000).join());
+    }
+  });
+  it('报错', () => {
+    expect(err('变量 x = 300')).toMatch(/大变量/);
+    expect(err('大变量 x = 70000')).toMatch(/0–65535/);
+    expect(err('大变量 x\nx = x / 0')).toMatch(/除以了 0/);
+    expect(err('大变量 n = 300\n从 i = 0 到 n { }')).toMatch(/循环变量「i」/);
+    expect(err('存大数(63, 1)')).toMatch(/0 到 62/);
+    expect(err('函数 f() { 返回 f() }')).toMatch(/不支持递归/);
+  });
+  it('没有大变量的程序，不会多出 16 位代码', () => expect(compileDou('变量 a = 3\n写数(0, 0, a * a, 1)').asm).not.toMatch(/P0|大/));
 });
 
 describe('豆语：内置函数', () => {

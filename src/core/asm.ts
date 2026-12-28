@@ -19,6 +19,10 @@ export interface AsmSymbol {
   value: number;
   line: number;
   kind: 'label' | 'const' | 'var';
+  /** 变量占几个字节 */
+  size?: number;
+  /** 按 16 位数显示（豆语的大变量） */
+  wide?: boolean;
 }
 export interface AsmResult {
   ok: boolean;
@@ -508,6 +512,7 @@ export function assemble(source: string): AsmResult {
         q.done();
         if (size < 1 || varPtr + size > 0xff00) throw new AsmError(`变量「${n!.s}」放不下：自由内存从 0xD000 到 0xFEFF`, n!.col, n!.end - n!.col);
         define(n!.s, varPtr, 'var', n!);
+        symbols.get(n!.s)!.size = size;
         varPtr += size;
         return;
       }
